@@ -16,6 +16,7 @@ example, changes the AST and the fix is refused.
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from dataclasses import dataclass, field
 
@@ -49,7 +50,7 @@ def _used_names(tree: ast.AST) -> set[str]:
                 used.add(base.id)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             # names exported via __all__ or referenced in strings: be conservative
-            used.update(part for part in node.value.replace(",", " ").split() if part.isidentifier())
+            used.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", node.value))  # e.g. "typing.Optional[int]"
     return used
 
 

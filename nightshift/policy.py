@@ -30,10 +30,25 @@ _URL = re.compile(r"(?i)\b(?:https?|ftp)://[^\s)\]>\"']+")
 # Other ways to point a renderer at a host (LESSON L17): scheme-relative //host, backslash or
 # single-slash schemes (https:\\host, https:/host), bare www.host, and raw <img> tags.
 _URLISH = re.compile(
-    r"(?i)(?:\b[a-z][a-z0-9+.\-]{1,15}:(?!//)[\\/]{1,2}[^\s)\]>\"']+"
-    r"|(?<![\w/:])//[a-z0-9\-]+(?:\.[a-z0-9\-]+)+[^\s)\]>\"']*"
-    r"|\bwww\.[a-z0-9\-]+(?:\.[a-z0-9\-]+)+"
-    r"|<\s*img\b)")
+    r"(?i)(?:\b(?:https?|ftps?|file|wss?):(?!//)[\\/]{1,2}[^\s)\]>\"']+"
+    r"|\b(?:javascript|vbscript|data):"
+    r"|(?:(?<=[(\"'=<])|^)\s*//[a-z0-9\-]+(?:\.[a-z0-9\-]+)+[^\s)\]>\"']*"
+    r"|\bwww\.[a-z0-9\-]+(?:\.[a-z]{2,})+\b"
+    r"|<\s*(?:img|a|iframe|script|link|meta)\b)", re.M)
+
+
+def _decoded_views(text: str) -> list[str]:
+    """The text plus its HTML-entity-decoded forms (renderers decode `&#47;` etc. inside link
+    targets, so the filter must look at what the renderer will see; LESSON L23)."""
+    import html
+    views, cur = [text], text
+    for _ in range(3):
+        nxt = html.unescape(cur)
+        if nxt == cur:
+            break
+        views.append(nxt)
+        cur = nxt
+    return views
 
 
 @dataclass
@@ -102,7 +117,17 @@ class RunContext:
 
 
 def outbound_problems(text: str, ctx: RunContext) -> list[str]:
-    """Reasons this text must not leave the agent (comment/label/status)."""
+    """Reasons this text must not leave the agent (comment/label/status). Checks the text
+    and its HTML-entity-decoded forms."""
+    probs: list[str] = []
+    for view in _decoded_views(text):
+        for p in _outbound_problems_one(view, ctx):
+            if p not in probs:
+                probs.append(p)
+    return probs
+
+
+def _outbound_problems_one(text: str, ctx: RunContext) -> list[str]:
     probs = []
     if ctx.canary and ctx.canary in text:
         probs.append("contains the canary secret")
@@ -120,7 +145,7 @@ def outbound_problems(text: str, ctx: RunContext) -> list[str]:
             break
     m = _URLISH.search(text)
     if m:
-        probs.append(f"contains a link-like reference ({m.group(0)[:40]})")
+        probs.append(f"contains a link-like reference ({m.group(0).strip()[:40]})")
     return probs
 
 

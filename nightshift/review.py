@@ -96,7 +96,7 @@ def parse_diff(text: str) -> list[FileDiff]:
             if m:
                 a, b = _strip_prefix(m.group(1), "a/"), _strip_prefix(m.group(2), "b/")
             else:
-                a, b = "", rest
+                a, b = "", ""   # unparseable header: empty path -> high-risk unparseable_path (fail closed)
             cur = FileDiff(path=b, old_path=a)
             files.append(cur)
             in_hunk = False
@@ -183,6 +183,9 @@ def assess(files: list[FileDiff], risky_paths: list[str] | None = None) -> Risk:
             risk.items.append(RiskItem("risky_path_repo", "high", f"touches a path the repo marks as sensitive ({f.path})", f.path))
         elif _match(f.path, BUILTIN_RISKY):
             risk.items.append(RiskItem("risky_path", "medium", f"touches a sensitive-looking path ({f.path})", f.path))
+        if f.old_path and f.old_path != f.path and (_match(f.old_path, repo_risky) or _match(f.old_path, BUILTIN_RISKY)):
+            risk.items.append(RiskItem("risky_path_renamed", "high" if _match(f.old_path, repo_risky) else "medium",
+                                       f"moves a sensitive file away from its path ({f.old_path} -> {f.path})", f.path))
         if f.binary:
             risk.items.append(RiskItem("binary_file", "medium", f"binary file changed ({f.path}); not reviewed", f.path))
         is_test = "/test" in "/" + f.path or f.path.rsplit("/", 1)[-1].startswith("test_")

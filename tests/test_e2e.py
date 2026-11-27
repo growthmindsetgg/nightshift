@@ -232,6 +232,31 @@ class ModelMisbehaviour(unittest.TestCase):
         finally:
             s.close()
 
+    def test_L23_budget_is_never_overshot_and_failed_calls_are_charged(self):
+        s = Stack()
+        try:
+            n = s.open_until("fmt-cleanup")
+            calls = []
+
+            def transport(url, headers, body):
+                calls.append(body["max_tokens"])
+                # a useless, expensive reply: billed, but no answer text
+                return {"content": [{"type": "thinking", "thinking": ""}], "stop_reason": "max_tokens",
+                        "usage": {"input_tokens": (len(body["system"]) + len(body["messages"][0]["content"])) // 4,
+                                  "output_tokens": body["max_tokens"]}}
+            with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key-xyz-not-real"}):
+                latch = StopLatch()
+                llm = LLM("anthropic", "claude-opus-5-5", latch=latch, cassette_dir=os.path.join(s.tmp, "rec"),
+                          transport=transport)
+                ag, _ = s.agent(llm=llm, latch=latch, budget=Budget(max_usd=0.05))
+                rep = ag.review("demo-app", n)
+            self.assertEqual(rep.state, "completed")              # degraded to rules-only, still a review
+            self.assertGreater(rep.usd, 0, "the failed call's billed tokens must be charged")
+            self.assertLessEqual(rep.usd, 0.05 + 1e-9, "the dollar budget must not be overshot")
+            self.assertTrue(all(m <= 2500 for m in calls), calls)  # clamped to what $0.05 can pay for
+        finally:
+            s.close()
+
     def test_invalid_plan_twice_falls_back_to_rules(self):
         s = Stack()
         try:

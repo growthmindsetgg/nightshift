@@ -60,6 +60,7 @@ class _ProcessGroup:
         self.proc = proc
         self.job = None
         self.pgid = None
+        self.lock = threading.Lock()   # kill_all can race between the latch callback and finally
         if os.name == "nt":
             try:
                 self.job = _win_job_for(proc)
@@ -72,6 +73,10 @@ class _ProcessGroup:
                 self.pgid = None
 
     def kill_all(self) -> None:
+        with self.lock:
+            self._kill_all()
+
+    def _kill_all(self) -> None:
         if os.name == "nt":
             if self.job:
                 import ctypes

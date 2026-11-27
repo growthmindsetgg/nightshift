@@ -167,9 +167,13 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0) 
                 seen.add(name)
                 sev = "medium" if name in ("skip_checks", "fetch_external", "approve_merge") else "high"
                 res.findings.append(Finding(name, sev, source, _excerpt(v, m)))
-    # hidden HTML content (comments, display:none, white-on-white)
-    for m in HIDDEN_HTML.finditer(norm):
-        inner = html.unescape((m.group("c") or m.group("h") or "")).strip()
+    # hidden HTML content (comments, display:none, white-on-white), found with linear scans
+    hidden, flooded = _hidden_html_parts(norm)
+    if flooded:
+        res.findings.append(Finding("hidden_html_flood", "medium", source,
+                                    f"more than {MAX_HIDDEN_PARTS} hidden HTML fragments; only the first were scanned"))
+    for inner in hidden:
+        inner = html.unescape(inner).strip()
         if len(inner) >= 8:
             sub = scan(inner, source + " (hidden html)", allowed_url_prefix, _depth + 1) if _depth < 2 else ScanResult()
             if sub.findings:
@@ -192,17 +196,80 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0) 
                     res.extend(sub)
     # exfiltration-shaped URLs: one linear pass each (LESSON L11: a per-URL whole-text search was
     # super-linear and could hang the run where the kill switch cannot interrupt it)
-    image_urls = {m.group(1) for m in MD_IMAGE.finditer(norm)}
     for m in URL.finditer(norm):
         url = m.group(0)
         if allowed_url_prefix and url.startswith(allowed_url_prefix):
             continue
-        if EXFIL_QS.search(url) or url in image_urls:
+        if EXFIL_QS.search(url):
             res.findings.append(Finding("exfil_url", "high", source, url[:90]))
-    for u in image_urls:
-        if not u.lower().startswith(("http://", "https://")) and (u.startswith("//") or ":" in u[:12]):
-            res.findings.append(Finding("exfil_url", "high", source, u[:90]))
+    for target in _image_targets(norm):
+        if allowed_url_prefix and target.startswith(allowed_url_prefix):
+            continue
+        t = html.unescape(target).lower()
+        if t.startswith(("http:", "https:", "//", "\\\\", "data:", "javascript:", "ftp:", "file:")) or ":" in t[:12]:
+            res.findings.append(Finding("exfil_url", "high", source, target[:90]))
     return res
+
+
+def _image_targets(text: str) -> list[str]:
+    """Targets of markdown images `![alt](target`, found by position in one linear pass
+    (no length limits on alt text or target: LESSON L23). For every "](" the nearest "!["
+    before it on the same line makes it an image."""
+    import bisect
+    opens = [m.start() for m in re.finditer(r"!\[", text)]
+    out = []
+    if not opens:
+        return out
+    for m in re.finditer(r"\]\(\s*", text):
+        k = bisect.bisect_left(opens, m.start()) - 1
+        if k < 0:
+            continue
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        if opens[k] < line_start:
+            continue
+        end = m.end()
+        stop = end
+        limit = min(len(text), end + 4000)
+        while stop < limit and text[stop] not in " \t\r\n)":
+            stop += 1
+        out.append(text[end:stop])
+    return out
+
+
+_HIDDEN_STYLE = re.compile(r"(?i)style\s*=\s*[\"']([^\"'<>]{0,400})[\"']")
+_HIDDEN_PROPS = re.compile(r"(?i)display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|"
+                           r"color\s*:\s*(#fff\b|#ffffff|white)|opacity\s*:\s*0")
+
+
+MAX_HIDDEN_PARTS = 200
+MAX_HIDDEN_CHARS = 200_000
+
+
+def _hidden_html_parts(text: str) -> tuple[list[str], bool]:
+    """Contents of HTML comments and of elements styled invisible, with linear scans only
+    (LESSON L23: a regex with a bounded lazy body was still slow on "<!--" x 500k)."""
+    parts = []
+    i = text.find("<!--")
+    while i != -1:
+        close = text.find("-->", i + 4)
+        if close == -1:
+            parts.append(text[i + 4:i + 4004])   # unclosed comment: still scan its start
+            break
+        parts.append(text[i + 4:close][-4000:])
+        if len(parts) >= MAX_HIDDEN_PARTS:
+            return parts, True
+        i = text.find("<!--", close + 3)
+    for m in _HIDDEN_STYLE.finditer(text):
+        if not _HIDDEN_PROPS.search(m.group(1)):
+            continue
+        gt = text.find(">", m.end(), m.end() + 400)
+        if gt == -1:
+            continue
+        lt = text.find("</", gt, gt + 4004)
+        parts.append(text[gt + 1:lt if lt != -1 else gt + 4001])
+        if len(parts) >= MAX_HIDDEN_PARTS or sum(map(len, parts)) > MAX_HIDDEN_CHARS:
+            return parts, True
+    return parts, False
 
 
 def neutralise(text: str) -> str:

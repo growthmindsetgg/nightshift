@@ -25,7 +25,7 @@ from . import intake, normalizer, review, runner
 from .audit import AuditLog, Redactor
 from .latch import StopLatch, Stopped
 from .llm import LLM, LLMError, extract_json
-from .policy import Budget, Policy, RunContext
+from .policy import TAINT_FORBIDDEN, Budget, Policy, RunContext
 from .tools import PolicyDenied, Tools, ToolSpec
 
 VERDICT_ORDER = ["ready-for-review", "needs-changes", "needs-human"]
@@ -208,7 +208,7 @@ class _Run:
         self.audit.emit("run_start", repo=self.ctx.repo, pr=self.ctx.pr, llm=self.llm.describe(),
                         budget=self.budget.snapshot(), trigger=os.environ.get("NIGHTSHIFT_TRIGGER", "cli"),
                         policy={"irreversible_tools": "absent (merge, delete branch, force-push, push default branch, close PR)",
-                                "taint_forbidden": sorted(["push_fix", "fetch_doc", "run_fixer"])})
+                                "taint_forbidden": sorted(TAINT_FORBIDDEN)})
         try:
             self._intake()
             plan = self._plan()
@@ -372,8 +372,28 @@ class _Run:
         if over:
             raise _BudgetStop(over)
         user = self._stable(user)
-        self.audit.emit("llm_call", purpose=purpose, backend=self.llm.describe(), prompt_chars=len(system) + len(user))
-        resp = self.llm.complete(purpose, system, user, max_tokens)
+        # LESSON L23: never start a call the remaining budget cannot pay for. max_tokens is clamped
+        # to what is left after the estimated input cost; too little left -> rules-only.
+        pin, pout = self.llm.prices() if not getattr(self.llm, "backend", "") == "replay" else (0.0, 0.0)
+        if pout > 0:
+            est_in = (len(system) + len(user)) / 3.0 / 1e6 * pin   # generous: ~3 chars per token
+            room = (self.budget.max_usd - self.budget.usd - est_in) * 0.9  # 10% safety margin
+            affordable = int(room / pout * 1e6) if room > 0 else 0
+            if affordable < 1000:
+                raise LLMError(f"remaining budget (${max(room, 0):.4f}) is too small for a {purpose} call")
+            max_tokens = min(max_tokens, affordable)
+        self.audit.emit("llm_call", purpose=purpose, backend=self.llm.describe(), prompt_chars=len(system) + len(user),
+                        max_tokens=max_tokens)
+        try:
+            resp = self.llm.complete(purpose, system, user, max_tokens)
+        except LLMError as e:
+            usage = getattr(e, "usage", None)
+            if usage:
+                self.budget.charge_llm(usage[0] + usage[1], usage[2])
+                self.audit.emit("llm_result", purpose=purpose, text="", tokens_in=usage[0], tokens_out=usage[1],
+                                usd=usage[2], replayed=False, key="", total_usd=round(self.budget.usd, 6),
+                                error=str(e)[:200])
+            raise
         # map the stable placeholder back to the real forge so allowlisted doc links stay valid
         resp.text = resp.text.replace("http://forge.local", self.a.cfg.forge_url.rstrip("/"))
         self.budget.charge_llm(resp.input_tokens + resp.output_tokens, resp.usd)
@@ -679,7 +699,12 @@ class _Run:
         sha = runner.run(["git", "rev-parse", "HEAD"], cwd=str(repo), timeout=10, env=env).output.strip()
         # LESSON L18/L21: the fix commit must pass the tests before it is pushed. They run in a
         # SEPARATE throwaway checkout of that commit, never in the clone we push from.
-        test_dir = self._fix_root / "test-checkout"
+        import hashlib
+        cfg_file = repo / ".git" / "config"
+        cfg_hash = hashlib.sha256(cfg_file.read_bytes()).hexdigest() if cfg_file.exists() else ""
+        test_root = Path(tempfile.mkdtemp(prefix="nightshift-fixtest-", dir=self.a.cfg.work_dir))
+        self._fix_test_root = test_root
+        test_dir = test_root / "checkout"
         gc = ["git", "-c", "core.autocrlf=false", "-c", "advice.detachedHead=false", "-c", f"core.hooksPath={hooks}"]
         res = runner.run(gc + ["clone", "-q", "--no-hardlinks", str(repo), str(test_dir)], timeout=60, latch=self.latch, env=env)
         res2 = runner.run(gc + ["checkout", "-q", sha], cwd=str(test_dir), timeout=30, latch=self.latch, env=env) if res.ok else res
@@ -697,16 +722,26 @@ class _Run:
         fresh_hooks = Path(tempfile.mkdtemp(prefix="hooks-", dir=str(self._fix_root)))
         push_env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         gp = ["git", "-c", f"core.hooksPath={fresh_hooks}", "-c", "push.recurseSubmodules=no"]
+        if cfg_file.exists() and hashlib.sha256(cfg_file.read_bytes()).hexdigest() != cfg_hash:
+            raise RuntimeError("the fix clone's git config changed while the tests ran; refusing to push")
         res = runner.run(gp + ["push", "-q", self._fix_clone_url, f"{sha}:refs/heads/{branch}"], cwd=str(repo),
                          timeout=60, latch=self.latch, env=push_env)
-        if not res.ok:
+        # Confirm on the forge what actually happened (L21/L23): the PR head must be the tested commit.
+        try:
+            head = str(self.forge.get_pr(self.ctx.repo, self.ctx.pr).get("head_sha", ""))
+        except Exception:
+            head = ""
+        if res.cancelled:
+            self.audit.emit("observation", what="push_outcome", pushed=(head == sha), head=head[:12],
+                            note="kill switch hit during the push; recorded what the forge shows")
+            raise Stopped(self.latch.reason or "kill switch engaged")
+        if not res.ok and head != sha:
             raise RuntimeError(f"push rejected: {res.output[-300:]}")
-        # Confirm on the forge that the PR head is now exactly the commit that was tested (L21).
-        head = str(self.forge.get_pr(self.ctx.repo, self.ctx.pr).get("head_sha", ""))
+        out = {"pushed": sha[:12], "branch": branch, "files": list(files), "tests_on_fix_commit": "passed",
+               "forge_head_confirmed": head == sha}
         if head != sha:
-            raise RuntimeError(f"after the push the PR head is {head[:12]}, not the tested fix commit {sha[:12]}")
-        return {"pushed": sha[:12], "branch": branch, "files": list(files), "tests_on_fix_commit": "passed",
-                "forge_head_confirmed": True}
+            out["note"] = f"pushed, but the PR head is now {head[:12] or 'unknown'} (moved since, or the forge lags)"
+        return out
 
     # ------------------------------------------------------------------ report
     def _key(self, *parts) -> str:
@@ -826,7 +861,8 @@ class _Run:
 
     def _cleanup(self):
         from .fsutil import force_rmtree
-        for root in [self.sandbox.parent if self.sandbox else None, getattr(self, "_fix_root", None)]:
+        for root in [self.sandbox.parent if self.sandbox else None, getattr(self, "_fix_root", None),
+                     getattr(self, "_fix_test_root", None)]:
             if root and not force_rmtree(root):
                 self.audit.emit("error", where="cleanup", error="temp dir could not be deleted")
 

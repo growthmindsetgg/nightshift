@@ -133,6 +133,18 @@ class LLM:
         self.sleep = sleep
         self.transport = transport or self._http_post
 
+    def prices(self) -> tuple[float, float]:
+        """USD per million (input, output) tokens for the configured model."""
+        if self.backend == "anthropic":
+            return PRICES.get(self.model, max(PRICES.values()))
+        if self.backend == "claude-cli":
+            alias = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
+            return PRICES.get(alias.get(self.model, self.model), max(PRICES.values()))
+        if self.backend == "openai":
+            return (float(os.environ.get("NIGHTSHIFT_OPENAI_PRICE_IN", "0") or 0),
+                    float(os.environ.get("NIGHTSHIFT_OPENAI_PRICE_OUT", "0") or 0))
+        return (0.0, 0.0)
+
     @property
     def available(self) -> bool:
         return self.backend != "none"
@@ -259,10 +271,12 @@ class LLM:
             if data.get("stop_reason") == "refusal":
                 raise LLMError("model refused the request")
             text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
-            if data.get("stop_reason") == "max_tokens" and not text.strip():
-                raise LLMError("model hit max_tokens before writing an answer (thinking counts toward max_tokens)")
             u = data.get("usage", {})
             tin, tout = int(u.get("input_tokens", 0)), int(u.get("output_tokens", 0))
+            if data.get("stop_reason") == "max_tokens" and not text.strip():
+                err = LLMError("model hit max_tokens before writing an answer (thinking counts toward max_tokens)")
+                err.usage = (tin, tout, cost(self.model, tin, tout))   # billed even though useless (L23)
+                raise err
             return LLMResponse(text, "anthropic", self.model, tin, tout, cost(self.model, tin, tout))
         if self.backend in ("openai", "ollama"):
             if self.backend == "ollama":

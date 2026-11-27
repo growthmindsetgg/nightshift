@@ -178,6 +178,27 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   reply that stops at `max_tokens` with no text is a named `LLMError`.
 - **Test:** `test_llm.py::test_L22_max_tokens_with_no_answer_is_a_named_error`.
 
+## L23: a second independent review of the fixes for L10-L22
+- **Scanner regression:** L11's speed fix matched markdown-image URLs by exact string equality inside
+  a length-limited regex, so long alt text, `]`/`'` in the URL or a long target slipped through.
+  Images are now found by position in one linear pass with no length limits. Comment floods
+  (`"<!--" x 500k` took 24 s) are found with `str.find`, hidden fragments are capped (200 /
+  200k chars, a flood is itself a finding).
+- **Budget hole:** a reply that hit `max_tokens` with no answer was billed but never charged, and one
+  call could overshoot the dollar cap. Failed-call usage is now charged, and `max_tokens` is clamped
+  to what the remaining budget can pay (estimated input cost + 10% margin); too little left means
+  rules-only.
+- **Outbound filter:** HTML-entity-encoded links (`https:&#47;&#47;...`) passed; the filter now also
+  checks entity-decoded views. Two false positives (`n //self.size`, `docs:/x`) were removed.
+- **Fix path:** the fix-commit test checkout moved to its own temp dir outside the push clone, the
+  push clone's git config is hashed before the tests and compared before the push, a kill during
+  the push records what the forge actually shows, and a moved head is reported as "pushed, head
+  moved" rather than "not pushed".
+- **Smaller:** imports referenced only inside strings are kept; renames out of sensitive paths are
+  risky; an unparseable diff header fails closed; the Job Object handle is guarded by a lock.
+- **Tests:** `test_lessons.py::test_L23_second_review_regressions`,
+  `test_e2e.py::ModelMisbehaviour::test_L23_budget_is_never_overshot_and_failed_calls_are_charged`.
+
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the
   Edit tool and are checked with `repr()`; `test_L5_no_control_characters_in_source` guards it.
