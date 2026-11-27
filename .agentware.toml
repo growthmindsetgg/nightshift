@@ -1,0 +1,2 @@
+track = "Developer Workflow"
+pitch = "Nightshift reviews every pull request while you sleep: runs the tests in a sandbox, flags risky changes, pushes only provably harmless fixes, and refuses anything it can't undo."
