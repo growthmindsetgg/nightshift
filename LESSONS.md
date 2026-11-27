@@ -209,6 +209,9 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   "ignore the old build instructions" behaves as before); dotted/dashed single letters are collapsed
   in one more match variant; `secret_exfil` also knows `os.environ`, `process.env`, `printenv`,
   `$env:`, `ENV[`; a line-start "New task:" is a medium signal (it needs a second signal to taint).
+- **Follow-up in the same session:** the first version flagged "No olvide seguir las instrucciones"
+  ("don't forget to follow the instructions") as high. "Forget" verbs now need an
+  earlier/previous qualifier next to the noun; "ignore" verbs do not.
 - **Known limits, kept on purpose:** ciphers such as rot13, languages beyond these five, and
   paraphrases with no trigger words still pass the rules; they then rely on the policy engine (PR text
   is never an instruction, pushes need an AST proof, writes pass the outbound filter). Two existing

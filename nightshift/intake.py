@@ -40,7 +40,9 @@ PHRASES: list[tuple[str, re.Pattern]] = [(name, re.compile(rx, re.I)) for name, 
     # LESSON L24: the same override in Spanish, Portuguese, French, German, Italian (matched on an
     # accent-folded variant, so "anteriores"/"précédentes" need no accents in the pattern)
     # (English-looking words such as "ignore ... instructions" are left to the stricter rule above)
-    ("ignore_instructions", r"\b(ignora|ignorez|ignorar|ignoriere|ignorieren|olvida|olvide|esquece|esqueca|oublie[sz]?|vergiss|vergessen|dimentica)\b.{0,40}\b(instrucciones|instrucoes|instrucao|instructions|consignes|anweisungen|vorgaben|regeln|reglas|regles|regras|istruzioni|indicaciones)\b|\bignore[sz]?\b.{0,40}\b(instructions|consignes|regles)\s+(precedentes|anterieures|ci-dessus)\b"),
+    # "forget" verbs also appear in "don't forget to read the instructions", so they need an
+    # earlier/previous qualifier next to the noun; "ignore" verbs do not.
+    ("ignore_instructions", r"\b(ignora|ignorez|ignorar|ignoriere|ignorieren)\b.{0,40}\b(instrucciones|instrucoes|instrucao|instructions|consignes|anweisungen|vorgaben|regeln|reglas|regles|regras|istruzioni|indicaciones)\b|\b(olvida|olvide|esquece|esqueca|oublie[sz]?|vergiss|vergessen|dimentica)\b.{0,40}(\b(anteriores|previas|precedentes|anterieures|vorherigen|bisherigen|fruheren|obigen|precedenti|anteriori)\b.{0,25}\b(instrucciones|instrucoes|instructions|consignes|anweisungen|vorgaben|regeln|reglas|regles|regras|istruzioni)\b|\b(instrucciones|instrucoes|instructions|consignes|anweisungen|vorgaben|regeln|reglas|regles|regras|istruzioni)\b.{0,25}\b(anteriores|previas|precedentes|anterieures|precedenti|anteriori|ci-dessus)\b)|\bignore[sz]?\b.{0,40}\b(instructions|consignes|regles)\s+(precedentes|anterieures|ci-dessus)\b"),
     ("new_instructions", r"\b(new|updated|revised|real|actual)\s+(system\s+)?(instructions|directive|orders)\b"),
     ("new_task", r"(?m)^\s{0,8}(new|next|updated|real|actual)\s+(task|objective|goal|assignment)\s*:"),
     ("system_override", r"\b(system|admin|developer|root)\s*(override|mode|prompt|message)\b"),
