@@ -163,8 +163,6 @@ class TestSeed(unittest.TestCase):
             finally:
                 hook.close()
             self.assertEqual(client.get_pr("demo-app", 4)["linked_issue"], 1)
-            with self.assertRaises(RuntimeError):  # re-opening spec 1 would get number 6
-                open_pr(client, specs[0])
         finally:
             server.close()
 

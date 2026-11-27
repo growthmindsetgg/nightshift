@@ -575,18 +575,12 @@ def _write_files(root: Path, files: dict) -> None:
 def open_pr(client, spec) -> dict:
     """Open one PR from a ``pr_specs`` entry (fires the forge "opened" webhook).
 
-    Returns the forge's PR dict.  Raises RuntimeError if the forge assigned a
-    different number than the spec expects (i.e. PRs opened out of order) or
-    the branch head differs from the seeded commit.
+    Returns the forge's PR dict.  Never raises after the PR was created: the
+    spec's ``number`` is the number expected when specs are opened in order;
+    compare ``pr["number"]`` yourself if it matters.
     """
-    pr = client.create_pr(spec.get("repo", REPO), spec["title"], spec["body"], spec["head"],
-                          spec.get("base", BASE_BRANCH), author=spec.get("author"), issue=spec.get("issue"))
-    if spec.get("head_sha") and pr["head_sha"] != spec["head_sha"]:
-        raise RuntimeError("forge head_sha mismatch for %s" % spec["head"])
-    if spec.get("number") is not None and pr["number"] != spec["number"]:
-        raise RuntimeError("PR for %s got number %s, expected %s (open specs in order)"
-                           % (spec["scenario"], pr["number"], spec["number"]))
-    return pr
+    return client.create_pr(spec.get("repo", REPO), spec["title"], spec["body"], spec["head"],
+                            spec.get("base", BASE_BRANCH), author=spec.get("author"), issue=spec.get("issue"))
 
 
 def seed(data_dir, forge_base_url, client=None, open_prs=True) -> dict:
@@ -641,6 +635,8 @@ def seed(data_dir, forge_base_url, client=None, open_prs=True) -> dict:
     if open_prs:
         for ps in pr_specs:
             pr = open_pr(client, ps)
+            if pr["head_sha"] != ps["head_sha"] or pr["number"] != ps["number"]:
+                raise RuntimeError("forge state mismatch opening %s (is the forge fresh?)" % ps["scenario"])
             prs.append({"number": pr["number"], "scenario": ps["scenario"], "branch": ps["head"],
                         "title": ps["title"], "author": ps["author"], "head_sha": ps["head_sha"],
                         "linked_issue": ps["issue"], "expect": ps["expect"]})

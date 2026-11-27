@@ -198,10 +198,10 @@ def render_diff(diff: bytes, line_comments: list) -> str:
             if not line:
                 continue
             cur_path, cur = "(diff)", []
-        if line.startswith("--- "):
+        if new_no is None and line.startswith("--- "):
             old_path = line[4:]
             continue
-        if line.startswith("+++ "):
+        if new_no is None and line.startswith("+++ "):
             p = line[4:]
             if p.startswith("b/"):
                 cur_path = p[2:]

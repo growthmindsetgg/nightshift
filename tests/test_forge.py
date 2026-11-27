@@ -89,6 +89,7 @@ class ForgeTestBase(unittest.TestCase):
         g("checkout", "-q", "-b", "feature", cwd=tpl)
         write(tpl / "a.txt", b"hello\nworld\n")
         write(tpl / "bin.dat", bytes([0, 1, 255, 254]) + b" raw")
+        write(tpl / "latin1.txt", b"caf\xe9\n")  # non-UTF-8 text must survive the diff endpoint
         g("add", "-A", cwd=tpl)
         g("commit", "-q", "-m", "feature", cwd=tpl)
         cls._tpl = tpl
@@ -203,6 +204,7 @@ class TestForge(ForgeTestBase):
         self.assertIn(b"+world", diff)
         self.assertIn(b"diff --git a/a.txt b/a.txt", diff)
         self.assertIn(b"bin.dat", diff)
+        self.assertIn(b"+caf\xe9\n", diff)
         status, ctype, _ = self.get("/api/repos/demo/pulls/1/diff")
         self.assertEqual(status, 200)
         self.assertTrue(ctype.startswith("text/plain"))
