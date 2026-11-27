@@ -24,6 +24,11 @@ import urllib.parse
 import urllib.request
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class ForgeError(Exception):
     """A forge request failed. ``status`` is the HTTP status, or 0 for transport errors."""
 
@@ -62,7 +67,9 @@ class ForgeClient:
         self.sleep = sleep
         self.on_retry = on_retry
         # Never route 127.0.0.1 through a system proxy.
-        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        # no proxies, and redirects are NOT followed: a 3xx is returned to the caller as-is, so an
+        # allowlisted URL can never be bounced to another host (LESSON L20)
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     # ------------------------------------------------------------------ core
 

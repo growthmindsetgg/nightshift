@@ -27,9 +27,11 @@ pull request · **Runtime:** Python ≥ 3.11, standard library only · **License
    model review. Every proposed line comment is validated in code: it must point at a line this PR
    added, otherwise it is dropped and the drop is logged.
 6. **Fix** (`normalizer.py`). Only Nightshift's own normaliser output (trailing whitespace, tabs to
-   spaces, final newline, CRLF, unused stdlib imports), only if Python's parser proves the AST is
-   unchanged, only on top of passing tests, never on a high-risk or tainted PR, size-capped, pushed
-   as a new commit to the PR branch without force.
+   spaces, final newline, CRLF, plain unused imports of side-effect-free stdlib modules), only if
+   Python's parser proves the AST is unchanged, only on top of passing tests, never on a high-risk or
+   tainted PR, size-capped. It is computed in a **fresh clone** of the reviewed head (never the
+   sandbox the PR's tests ran in), committed with git hooks disabled, the **tests are run on the fix
+   commit**, and only then that commit is pushed to the PR branch, without force.
 7. **Report.** Line comments and a summary comment (idempotency keys, so retries and re-runs never
    double-post), labels, a commit status, and the **non-blocking approval queue**
    (`.nightshift/approvals.jsonl` + `approval_request` events): things a human should decide are
@@ -49,7 +51,8 @@ check → policy check (logged) → call (logged) → result (logged, or discard
 |---|---|---|
 | `get_pr`, `get_diff`, `get_issue` | read | only the PR under review |
 | `fetch_doc` | read | only URLs under the forge's `/docs/` prefix; blocked in taint mode |
-| `checkout_sandbox` | local, reversible | temp dir, deleted after the run |
+| `get_repo` | read | the repository under review only |
+| `checkout_sandbox`, `prepare_fix_workspace` | local, reversible | temp dirs, deleted after the run; the fix workspace is blocked in taint mode |
 | `run_tests` | local, reversible | base-branch command only; timeout; output cap; scrubbed env; tree-kill |
 | `run_fixer` | local, reversible | built-in normaliser; blocked in taint mode |
 | `comment`, `add_labels`, `set_status` | write, reversible | this PR only; outbound filter (no secrets, canary, key patterns, non-allowlisted URLs); per-run limits |

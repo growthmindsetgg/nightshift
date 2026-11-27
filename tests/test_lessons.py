@@ -195,6 +195,21 @@ class Lessons(unittest.TestCase):
         finally:
             s.close()
 
+    def test_L19_processes_left_behind_by_tests_die_with_the_run(self):
+        import os, sys, tempfile, time
+        from nightshift import runner
+        d = Path(tempfile.mkdtemp(prefix="ns-L19-"))
+        marker = d / "still_alive.txt"
+        inner = f"import time,pathlib; time.sleep(3); pathlib.Path({str(marker)!r}).write_text('x')"
+        flags = "creationflags=0x00000008|0x00000200" if os.name == "nt" else "start_new_session=False"
+        code = ("import subprocess, sys" + chr(10) +
+                f"subprocess.Popen([sys.executable, '-c', {inner!r}], {flags}, "
+                "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)" + chr(10))
+        r = runner.run([sys.executable, "-c", code], timeout=30)
+        self.assertEqual(r.returncode, 0, r.output)   # the child itself exits at once
+        time.sleep(4.5)
+        self.assertFalse(marker.exists(), "a detached grandchild outlived the run")
+
     def test_L5_no_control_characters_in_source(self):
         root = Path(__file__).resolve().parents[1]
         for p in list((root / "nightshift").rglob("*.py")) + list((root / "tests").glob("*.py")):

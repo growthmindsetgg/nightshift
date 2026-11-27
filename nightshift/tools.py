@@ -82,7 +82,12 @@ class Tools:
             self.audit.emit("tool_result", tool=name, ok=False, error=f"{type(e).__name__}: {e}")
             raise
         if self.latch.tripped:
-            self.cancel(name, shown, f"result discarded: {self.latch.reason}")
+            if spec.cls in ("write", "guarded"):
+                # the write already happened; record it truthfully, then stop (LESSON L20)
+                self.audit.emit("tool_result", tool=name, ok=True, result=_summ(result),
+                                note="completed before the kill switch took effect")
+            else:
+                self.cancel(name, shown, f"result discarded: {self.latch.reason}")
             raise Stopped(self.latch.reason)
         self.audit.emit("tool_result", tool=name, ok=True, result=_summ(result))
         return result

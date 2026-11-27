@@ -170,7 +170,11 @@ class _Run:
         T(ToolSpec("get_diff", "read", lambda repo, pr: f.get_diff(repo, pr), "read PR diff"))
         T(ToolSpec("get_issue", "read", lambda repo, pr, issue: f.get_issue(repo, issue), "read the linked issue"))
         T(ToolSpec("fetch_doc", "read", lambda url: f.fetch_doc(url), "fetch a linked doc (allowlisted host only)"))
+        T(ToolSpec("get_repo", "read", lambda repo: next((x for x in (f.list_repos() or []) if x.get("name") == repo), None),
+                   "look up the repository's clone URL"))
         T(ToolSpec("checkout_sandbox", "local", self._checkout, "clone PR head into a temp sandbox"))
+        T(ToolSpec("prepare_fix_workspace", "local", lambda: str(self._fresh_clone()),
+                   "fresh clone of the reviewed head for computing a fix"))
         T(ToolSpec("run_tests", "local", self._run_tests, "run the base-branch test command in the sandbox"))
         T(ToolSpec("run_fixer", "local", self._run_fixer, "compute AST-proven formatting fixes"))
         T(ToolSpec("comment", "write", lambda repo, pr, body, path=None, line=None, key=None:
@@ -437,8 +441,7 @@ class _Run:
     def _ensure_sandbox(self):
         if self.sandbox:
             return
-        repos = {x.get("name"): x for x in (self.forge.list_repos() or [])}
-        info = repos.get(self.ctx.repo)
+        info = self.call("get_repo", repo=self.ctx.repo)
         if not info:
             raise _NeedsHuman(f"repo {self.ctx.repo} not found on the forge")
         out = self.call("checkout_sandbox", clone_url=info["clone_url"], head_sha=self.meta["head_sha"],
@@ -588,7 +591,10 @@ class _Run:
         # LESSON L7: never trust the sandbox after the PR's tests ran in it (a test can rewrite
         # files or git hooks). Fixes are computed and pushed from a fresh clone of the PR head.
         try:
-            self.fix_repo = self._fresh_clone()
+            self.fix_repo = Path(self.call("prepare_fix_workspace"))
+        except PolicyDenied as e:
+            self.decide("fix", "refused by policy", e.reason)
+            return
         except RuntimeError as e:
             self.decide("fix", "skipped", f"could not prepare a clean fix workspace: {e}")
             return
@@ -625,13 +631,15 @@ class _Run:
             self.decide("fix", "not pushed", str(e)[:300])
 
     def _fresh_clone(self) -> Path:
-        repos = {x.get("name"): x for x in (self.forge.list_repos() or [])}
+        info = next((x for x in (self.forge.list_repos() or []) if x.get("name") == self.ctx.repo), None)
+        if not info:
+            raise RuntimeError("repo not found")
         root = Path(tempfile.mkdtemp(prefix="nightshift-fix-", dir=self.a.cfg.work_dir))
         self._fix_root = root
-        self._fix_clone_url = repos[self.ctx.repo]["clone_url"]
+        self._fix_clone_url = info["clone_url"]
         env = runner.scrubbed_env()
         g = ["git", "-c", "core.autocrlf=false", "-c", "advice.detachedHead=false"]
-        res = runner.run(g + ["clone", "-q", "--no-hardlinks", repos[self.ctx.repo]["clone_url"], str(root / "repo")],
+        res = runner.run(g + ["clone", "-q", "--no-hardlinks", self._fix_clone_url, str(root / "repo")],
                          timeout=60, latch=self.latch, env=env)
         if not res.ok:
             raise RuntimeError("clone failed")

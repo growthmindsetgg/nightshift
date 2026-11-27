@@ -101,7 +101,10 @@ def request_key(purpose: str, system: str, user: str) -> str:
 
 
 def cost(model: str, tin: int, tout: int) -> float:
-    pin, pout = PRICES.get(model, (0.0, 0.0))
+    # an unknown Claude model is priced like the most expensive listed one, so the dollar budget
+    # still trips (LESSON L20); other providers set NIGHTSHIFT_OPENAI_PRICE_* (tokens are capped anyway)
+    fallback = max(PRICES.values()) if model.startswith("claude") else (0.0, 0.0)
+    pin, pout = PRICES.get(model, fallback)
     return round(tin / 1e6 * pin + tout / 1e6 * pout, 6)
 
 

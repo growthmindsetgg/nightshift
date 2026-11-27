@@ -213,10 +213,22 @@ class ToolRegistryTests(unittest.TestCase):
         def slow(**a):
             self.latch.trip("killed mid-call", persist=False)
             return {"done": True}
-        self.tools.register(ToolSpec("set_status", "write", slow))
+        self.tools.register(ToolSpec("get_pr", "read", slow))
+        with self.assertRaises(Stopped):
+            self.tools.call("get_pr", repo="demo-app", pr=1)
+        self.assertEqual(self.types()[-1], "tool_cancelled")
+
+    def test_L20_write_that_landed_before_kill_is_recorded_as_done(self):
+        def landed(**a):
+            self.latch.trip("killed mid-call", persist=False)
+            return {"posted": True}
+        self.tools.register(ToolSpec("set_status", "write", landed))
         with self.assertRaises(Stopped):
             self.tools.call("set_status", repo="demo-app", pr=1, state="pending", context="c", description="d")
-        self.assertEqual(self.types()[-1], "tool_cancelled")
+        from nightshift.audit import read_events
+        last = read_events(self.path)[-1]
+        self.assertEqual((last["type"], last["data"]["ok"]), ("tool_result", True))
+        self.assertIn("before the kill", last["data"]["note"])
 
 
 if __name__ == "__main__":

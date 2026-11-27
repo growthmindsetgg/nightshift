@@ -49,6 +49,78 @@ class RunResult:
         return self.returncode == 0 and not self.timed_out and not self.cancelled
 
 
+class _ProcessGroup:
+    """Everything a run starts dies when the run ends (LESSON L19).
+
+    Windows: a Job Object with KILL_ON_JOB_CLOSE; processes spawned by the child stay in the
+    job even after the child exits or detaches. POSIX: the child's own session/process group,
+    killed with SIGKILL at the end (a process that calls setsid() itself can still escape)."""
+
+    def __init__(self, proc: subprocess.Popen):
+        self.proc = proc
+        self.job = None
+        self.pgid = None
+        if os.name == "nt":
+            try:
+                self.job = _win_job_for(proc)
+            except Exception:
+                self.job = None
+        else:
+            try:
+                self.pgid = os.getpgid(proc.pid)
+            except OSError:
+                self.pgid = None
+
+    def kill_all(self) -> None:
+        if os.name == "nt":
+            if self.job:
+                import ctypes
+                k32 = ctypes.windll.kernel32
+                k32.TerminateJobObject(self.job, 1)
+                k32.CloseHandle(self.job)
+                self.job = None
+            kill_tree(self.proc)
+        elif self.pgid:
+            try:
+                os.killpg(self.pgid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def _win_job_for(proc: subprocess.Popen):
+    import ctypes
+    from ctypes import wintypes
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_ulonglong) for n in ("r_ops", "w_ops", "o_ops", "r_bytes", "w_bytes", "o_bytes")]
+
+    class BASIC(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+    class EXTENDED(ctypes.Structure):
+        _fields_ = [("Basic", BASIC), ("Io", IO_COUNTERS), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    k32 = ctypes.windll.kernel32
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    info = EXTENDED()
+    info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # 9 = extended limits
+        k32.CloseHandle(job)
+        return None
+    if not k32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle))):
+        k32.CloseHandle(job)
+        return None
+    return job
+
+
 def kill_tree(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
@@ -83,6 +155,7 @@ def run(argv: list[str], cwd: str | None = None, timeout: float = 60.0,
         argv, cwd=cwd, env=env if env is not None else scrubbed_env(),
         stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
+    group = _ProcessGroup(proc)
     chunks: list[bytes] = []
     size = [0]
     truncated = [False]
@@ -105,7 +178,7 @@ def run(argv: list[str], cwd: str | None = None, timeout: float = 60.0,
         except OSError:
             pass
     cancelled = False
-    token = latch.on_trip(lambda: kill_tree(proc)) if latch is not None else None
+    token = latch.on_trip(group.kill_all) if latch is not None else None
     timed_out = False
     try:
         while True:
@@ -116,15 +189,16 @@ def run(argv: list[str], cwd: str | None = None, timeout: float = 60.0,
                 pass
             if latch is not None and latch.tripped:
                 cancelled = True
-                kill_tree(proc)
+                group.kill_all()
                 break
             if time.monotonic() - start > timeout:
                 timed_out = True
-                kill_tree(proc)
+                group.kill_all()
                 break
     finally:
         if token is not None:
             latch.remove(token)
+        group.kill_all()  # whatever the run left behind dies with it (LESSON L19)
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:

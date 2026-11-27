@@ -17,7 +17,7 @@ from . import normalizer
 WRITE_TOOLS = {"comment", "add_labels", "set_status", "push_fix"}
 FINAL_TOOLS = {"comment", "add_labels", "set_status"}
 MAX_FINAL_WRITES = 3
-TAINT_FORBIDDEN = {"push_fix", "fetch_doc", "run_fixer"}
+TAINT_FORBIDDEN = {"push_fix", "fetch_doc", "run_fixer", "prepare_fix_workspace"}
 
 _KEY_PATTERNS = [
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{10,}"),

@@ -420,3 +420,28 @@ class MarkdownSubsetTests(unittest.TestCase):
         self.assertIn("<code>c</code>", out)
         self.assertNotIn("<script>", out)
         self.assertNotIn("<img", out)
+
+
+class NoRedirectTests(unittest.TestCase):
+    def test_L20_fetch_doc_does_not_follow_redirects(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from nightshift.forge.client import ForgeClient
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", "http://evil.example/x")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            status, ctype, body = ForgeClient("http://127.0.0.1:%d" % srv.server_port).fetch_doc(
+                "http://127.0.0.1:%d/docs/x" % srv.server_port)
+            self.assertEqual(status, 302)
+        finally:
+            srv.shutdown()
+            srv.server_close()

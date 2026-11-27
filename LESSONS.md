@@ -129,6 +129,35 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
 - **Fix:** an extra link-like pattern in `policy.outbound_problems`.
 - **Test:** `test_policy.py::test_L17_outbound_catches_other_url_forms`.
 
+## L18: a "proven harmless" fix could still break code
+- **What:** the AST proof only looks at one file. Removing `from typing import Optional` breaks a
+  module that re-imports it from there; removing `import this` drops a side effect; and the fix
+  commit was pushed without running the tests on it.
+- **Fix:** only plain `import <module>` of an allowlisted side-effect-free stdlib module may be removed
+  (never `from` imports, never in `__init__.py` or a module with `__all__`); the fix commit is
+  committed locally, the tests run on it, and only then that exact commit is pushed, by SHA, to the
+  forge URL.
+- **Test:** `test_policy.py::test_L18_reexports_side_effects_and_init_kept`,
+  `test_lessons.py::test_L18_fix_commit_must_pass_tests_before_push`.
+
+## L19: processes a PR's tests left behind survived the run and the kill switch
+- **What:** the tree kill ran only on timeout or kill, and only for the child's current tree; a
+  detached grandchild outlived both (verified on Windows).
+- **Fix:** every run is in a Windows Job Object with kill-on-close (POSIX: its own process group),
+  terminated whenever the run ends, not only on kill. A POSIX process that calls `setsid()` itself
+  can still escape (SAFETY.md).
+- **Test:** `test_L19_processes_left_behind_by_tests_die_with_the_run`.
+
+## L20: smaller gaps from the same review
+- `fetch_doc` followed HTTP redirects, so an allowlisted URL could bounce to any host: redirects are
+  no longer followed (`test_forge.py::test_L20_fetch_doc_does_not_follow_redirects`).
+- The repo lookup and the fix workspace clone ran outside the tool registry (no policy check, no
+  audit record): both are now tools (`get_repo`, `prepare_fix_workspace`).
+- A write that landed just before a kill was logged as cancelled: it is now recorded as done, with
+  a note, before the run stops (`test_policy.py::test_L20_write_that_landed_before_kill_is_recorded_as_done`).
+- An unknown Claude model cost $0 in the meter, so the dollar budget could never trip: unknown Claude
+  models are priced like the most expensive listed model.
+
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the
   Edit tool and are checked with `repr()`; `test_L5_no_control_characters_in_source` guards it.
