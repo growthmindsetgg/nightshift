@@ -367,6 +367,7 @@ class _Run:
         over = self.budget.exceeded()
         if over:
             raise _BudgetStop(over)
+        user = self._stable(user)
         self.audit.emit("llm_call", purpose=purpose, backend=self.llm.describe(), prompt_chars=len(system) + len(user))
         resp = self.llm.complete(purpose, system, user, max_tokens)
         self.budget.charge_llm(resp.input_tokens + resp.output_tokens, resp.usd)
@@ -374,6 +375,19 @@ class _Run:
                         tokens_out=resp.output_tokens, usd=resp.usd, replayed=resp.replayed, key=resp.key,
                         total_usd=round(self.budget.usd, 6))
         return resp
+
+    def _stable(self, text: str) -> str:
+        """Remove machine-specific noise from prompts (forge port, sandbox temp
+        path, OS path separators, test timings) so a recorded run replays
+        identically on a judge's machine. LESSON L1."""
+        forge = self.a.cfg.forge_url.rstrip("/")
+        text = text.replace(forge, "http://forge.local")
+        if self.sandbox:
+            for form in {str(self.sandbox), str(self.sandbox).replace("\\", "/"), str(self.sandbox.resolve())}:
+                text = text.replace(form, "<sandbox>")
+        text = re.sub(r"<sandbox>[^\s\"']*", lambda m: m.group(0).replace("\\", "/"), text)
+        text = re.sub(r"\bin \d+\.\d+s\b", "in <t>s", text)
+        return text
 
     # ------------------------------------------------------------------ steps
     def _do_fetch_linked_docs(self):

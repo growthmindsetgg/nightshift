@@ -181,19 +181,19 @@ def cmd_demo(a):
     for s in specs:
         if only and s.get("scenario") not in only:
             continue
-        if s.get("scenario") == "slow" and not a.with_slow:
+        if s.get("scenario") == "slow-suite" and not a.with_slow:
             continue
         before = len(lst.reports)
         pr = seedmod.open_pr(client, s)
         print(f"opened PR #{pr['number']} ({s.get('scenario')}): {s['title']}")
-        if s.get("scenario") == "slow" and a.kill_slow_after:
+        if s.get("scenario") == "slow-suite" and a.kill_slow_after:
             time.sleep(a.kill_slow_after)
             write_stop_file(stop_file(), "demo: kill switch pressed mid-test")
             print("  kill switch engaged")
         t0 = time.time()
         while len(lst.reports) == before and time.time() - t0 < 600:
             time.sleep(0.2)
-        if s.get("scenario") == "slow" and a.kill_slow_after:
+        if s.get("scenario") == "slow-suite" and a.kill_slow_after:
             time.sleep(0.5)
             clear_stop_file(stop_file())
         time.sleep(a.pause)
