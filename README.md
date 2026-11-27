@@ -51,7 +51,7 @@ New runs write their traces to `.nightshift/traces/` (git-ignored), so trying it
 repo; the committed example runs are in `traces/`. Stop with Ctrl+C (with no run in progress this
 does not engage the kill switch).
 
-Expected outcomes (about 30 s in total):
+Expected outcomes (about 15-30 s in total):
 
 | PR | Scenario | What Nightshift does |
 |---|---|---|
