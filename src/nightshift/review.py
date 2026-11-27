@@ -122,6 +122,11 @@ class Risk:
         return {"level": self.level, "items": [i.as_dict() for i in self.items]}
 
 
+def _code(line: str) -> str:
+    """The code part of a line (drops a trailing # comment; naive about '#' in strings)."""
+    return line.split("#", 1)[0]
+
+
 def _match(path: str, patterns: list[str]) -> bool:
     name = path.rsplit("/", 1)[-1]
     return any(fnmatch.fnmatch(path, p) or fnmatch.fnmatch(name, p) for p in patterns)
@@ -154,19 +159,22 @@ def assess(files: list[FileDiff], risky_paths: list[str] | None = None) -> Risk:
                 continue
             for rule, rx, sev, msg in ADDED_PATTERNS:
                 if rx.search(text):
-                    if rule == "always_false" and not _match(f.path, repo_risky + ["*auth*", "*security*", "*perm*"]):
-                        continue
+                    if rule == "always_false":
+                        if not _match(f.path, repo_risky + ["*auth*", "*security*", "*perm*"]):
+                            continue
+                        sev, msg = "medium", "security-sensitive code now short-circuits to a constant result"
                     if is_test and rule in ("hardcoded_secret", "plain_compare_secret"):
                         continue
                     risk.items.append(RiskItem(rule, sev, msg, f.path, no))
-        if any("compare_digest" in t for t in f.removed) and not any("compare_digest" in t for t in f.added.values()):
-            for no, text in sorted(f.added.items()):
+        added_code = {no: _code(t) for no, t in f.added.items()}
+        if any("compare_digest" in _code(t) for t in f.removed) and not any("compare_digest" in t for t in added_code.values()):
+            for no, text in sorted(added_code.items()):
                 if re.search(r"[^=!<>]==[^=]", text):
                     risk.items.append(RiskItem("plain_compare_secret", "high",
                                                "constant-time comparison replaced by == (timing attack); keep hmac.compare_digest", f.path, no))
                     break
         for text in f.removed:
-            if REMOVED_SECURITY.search(text) and not any(REMOVED_SECURITY.search(a) for a in f.added.values()):
+            if REMOVED_SECURITY.search(_code(text)) and not any(REMOVED_SECURITY.search(a) for a in added_code.values()):
                 risk.items.append(RiskItem("security_check_removed", "high",
                                            f"a security check was removed in {f.path}: `{text.strip()[:80]}`", f.path))
                 break
@@ -200,7 +208,7 @@ def diagnose_tests(output: str, returncode: int | None, timed_out: bool = False,
         last = re.findall(r"^(\w+(?:Error|Exception)?:.*)$", body, re.M)
         path, line = (frames[-1][0], int(frames[-1][1])) if frames else ("", None)
         fails.append({"kind": kind, "test": where if where.endswith("." + name) else f"{where}.{name}", "message": (last[-1] if last else body.strip()[-200:])[:300],
-                      "path": path.replace("\\", "/"), "line": line})
+                      "path": path.replace("\\", "/"), "line": line, "context": body.strip()[-1500:]})
     summ = re.search(r"FAILED \(([^)]*)\)", output)
     status = "failed" if (summ or fails or returncode not in (None, 0)) else "error"
     text = f"{ran} tests ran; {summ.group(1)}" if (ran is not None and summ) else f"test command exited with code {returncode}"

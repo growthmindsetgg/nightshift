@@ -109,12 +109,8 @@ class Agent:
         return run_id, Path(self.cfg.traces_dir) / f"{run_id}.jsonl"
 
     def review(self, repo: str, pr: int) -> RunReport:
-        try:
-            meta = self.forge.get_pr(repo, pr)
-            head_sha = str(meta.get("head_sha", ""))
-        except Exception:
-            meta, head_sha = None, ""
-        run_id, trace = self._new_run(repo, pr, head_sha)
+        run_id, trace = self._new_run(repo, pr)
+        meta = None
         secrets = [v for k, v in os.environ.items() if re.search(r"KEY|TOKEN|SECRET|PASSWORD", k, re.I) and v and len(v) >= 6]
         if self.cfg.canary:
             secrets.append(self.cfg.canary)
@@ -486,10 +482,13 @@ class _Run:
                 comments.append({"path": it.path, "line": it.line, "origin": "rule",
                                  "body": f"**Nightshift ({it.severity} risk):** {it.message}."})
         for fl in (self.diag.failures if self.diag else []):
-            p = self._repo_rel(fl.get("path", ""))
-            if p and fl.get("line"):
-                comments.append({"path": p, "line": fl["line"], "origin": "rule",
-                                 "body": f"**Test failure:** `{fl['test']}`: {fl['message']}"})
+            p, line = self._repo_rel(fl.get("path", "")), fl.get("line")
+            if not (p and line and any(f.path == p and line in f.added for f in self.files)):
+                p, line = self._failure_anchor(fl)
+            if p and line:
+                comments.append({"path": p, "line": line, "origin": "rule",
+                                 "body": f"**Test failure:** `{fl['test']}` fails: {fl['message']}"
+                                         + (f" (the test calls `{fl.get('anchor_fn')}`, changed here)" if fl.get("anchor_fn") else "")})
         llm_summary = ""
         if self.model_on:
             llm_summary, llm_comments = self._model_review()
@@ -500,6 +499,27 @@ class _Run:
                             comment=str(d.get("comment"))[:300])
         self.kept_comments = kept
         self.llm_summary = llm_summary
+
+    def _failure_anchor(self, fl: dict) -> tuple[str, int | None]:
+        """Point a test failure at the changed code it exercises: the first
+        added line inside a changed function whose name appears in the
+        failing test's traceback."""
+        import ast as _ast
+        text = fl.get("context", "") + " " + fl.get("message", "")
+        for f in self.files:
+            if not f.path.endswith(".py") or "/test" in "/" + f.path or not f.added or not self.sandbox:
+                continue
+            try:
+                tree = _ast.parse((self.sandbox / f.path).read_text(encoding="utf-8"))
+            except (OSError, SyntaxError, UnicodeDecodeError):
+                continue
+            for node in _ast.walk(tree):
+                if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)) and re.search(r"\b" + re.escape(node.name) + r"\b", text):
+                    lines = [n for n in sorted(f.added) if node.lineno <= n <= (node.end_lineno or node.lineno)]
+                    if lines:
+                        fl["anchor_fn"] = node.name
+                        return f.path, lines[0]
+        return "", None
 
     def _repo_rel(self, path: str) -> str:
         path = path.replace("\\", "/")
