@@ -533,7 +533,8 @@ header{flex:none;height:58px;display:flex;align-items:center;gap:14px;padding:0 
 .rempty{padding:14px;color:var(--faint)}
 .facts{display:flex;gap:18px;min-width:0;flex:1 1 0}
 .fact{min-width:0}
-.fact .v{font-family:var(--mono);font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:230px}
+.fact .v{font-family:var(--mono);font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fact.trig{flex:none;max-width:120px}
 #follow{flex:none;height:28px;padding:0 9px;border:1px solid var(--line2);border-radius:4px;font-size:10.5px;
   letter-spacing:.1em;text-transform:uppercase;font-weight:600;color:var(--faint);display:flex;align-items:center;gap:6px}
 #follow .dot{width:6px;height:6px;border-radius:50%;background:var(--faint)}
@@ -708,8 +709,12 @@ section>.cap span{letter-spacing:0;text-transform:none;font-weight:500;font-fami
 .chain dd{margin:0;font-family:var(--mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ok{color:var(--green)} .bad{color:var(--red)}
 
+@media (max-width:1400px){
+  .brand i{display:none}
+  .runsel{flex-basis:270px}
+}
 @media (max-width:1100px){
-  .brand i,.fact.trig{display:none}
+  .fact.trig{display:none}
 }
 @media (max-width:900px){
   body{overflow:auto;display:block}
