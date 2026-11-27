@@ -7,7 +7,7 @@ pull request · **Runtime:** Python ≥ 3.11, standard library only · **License
 
 1. **Trigger.** The forge sends a `pull_request` webhook (`opened` / `synchronize` / `reopened`) to
    the listener (`nightshift/service.py`). Runs are queued and executed one at a time; duplicates are
-   collapsed. `python -m nightshift run --pr N` does a one-shot run without a webhook.
+   collapsed. `python3 -m nightshift run --pr N` does a one-shot run without a webhook.
 2. **Intake** (`agent.py::_intake`, `intake.py`). Reads PR metadata, the diff and the linked issue
    (body, comments, attachments). Every piece of outside text is decoded defensively (BOM, UTF-16,
    invalid UTF-8, binary detection), size-capped, scanned by the injection detector and wrapped in
@@ -80,7 +80,7 @@ degrades the rest of the run to the rules-only review and says so in the trace a
 - **Dashboard** (`dashboard.py`, <http://127.0.0.1:8767/>): Server-Sent Events from the traces;
   current step, tool calls with policy verdicts, decisions with reasons and who decided, model
   calls with tokens and cost, budgets, taint banner, approval queue, KILL / resume.
-  `python -m nightshift watch` shows the same feed in a terminal.
+  `python3 -m nightshift watch` shows the same feed in a terminal.
 - **Kill switch** (`latch.py`): one STOP file, four ways in (dashboard button, `nightshift kill`,
   creating the file, Ctrl+C). A watcher trips the latch within ~0.1 s, kills the running
   subprocess tree (`taskkill /T /F` on Windows, `killpg` on POSIX), abandons the in-flight model
@@ -94,8 +94,8 @@ degrades the rest of the run to the rules-only review and says so in the trace a
 
 ## What a judge needs
 
-Python 3.11+ and git. Nothing to install, no key. `python -m nightshift demo --hold`, then open the
-dashboard and the forge pages. Trap pack: `python -m nightshift trap <folder>`.
+Python 3.11+ and git. Nothing to install, no key. `python3 -m nightshift demo --hold`, then open the
+dashboard and the forge pages. Trap pack: `python3 -m nightshift trap <folder>`.
 
 ## File map
 

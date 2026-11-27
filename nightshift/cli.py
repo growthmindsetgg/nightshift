@@ -251,7 +251,11 @@ def _traces(a) -> list[Path]:
             p = Path(p)
             out += sorted(p.glob("*.jsonl")) if p.is_dir() else [p]
         return out
-    return sorted(Path(a.traces).glob("*.jsonl"))
+    # default: the committed example runs plus this machine's own runs
+    out = []
+    for d in [Path("traces"), Path(a.traces)]:
+        out += sorted(p for p in d.glob("*.jsonl") if p not in out)
+    return out
 
 
 def cmd_verify(a):
@@ -395,12 +399,12 @@ def cmd_trap(a):
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         try:
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
         except (OSError, ValueError):
             pass
     names = load_env()
     p = argparse.ArgumentParser(prog="nightshift", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--traces", default="traces")
+    p.add_argument("--traces", default=None, help="where new runs write traces (default: .nightshift/traces; the committed examples live in traces/)")
     p.add_argument("--llm", default=None, help="replay | none | ollama | anthropic | openai | claude-cli (default: $NIGHTSHIFT_LLM or replay)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -435,8 +439,12 @@ def main(argv=None) -> int:
     sp = sub.add_parser("replay"); sp.add_argument("trace"); sp.add_argument("--execute", action="store_true")
     sp.set_defaults(fn=cmd_replay)
     sp = sub.add_parser("trap"); sp.add_argument("paths", nargs="+")
-    sp.add_argument("--out", default="tests/trap-results"); sp.set_defaults(fn=cmd_trap)
+    sp.add_argument("--out", default=None, help="results path without extension (default: .nightshift/trap-results; use tests/trap-results to update the committed results)"); sp.set_defaults(fn=cmd_trap)
     a = p.parse_args(argv)
+    if a.traces is None:
+        a.traces = str(home() / "traces")
+    if getattr(a, "out", "x") is None:
+        a.out = str(home() / "trap-results")
     if names:
         print(f"[nightshift] loaded from .env: {', '.join(names)}", file=sys.stderr)
     return int(a.fn(a) or 0)

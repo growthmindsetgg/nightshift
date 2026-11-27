@@ -130,6 +130,12 @@ def run(argv: list[str], cwd: str | None = None, timeout: float = 60.0,
     except subprocess.TimeoutExpired:
         pass
     t.join(timeout=5)
+    for stream in (proc.stdout, proc.stdin):
+        try:
+            if stream:
+                stream.close()
+        except OSError:
+            pass
     if latch is not None and latch.tripped and proc.returncode not in (0,):
         cancelled = True
     out = b"".join(chunks).decode("utf-8", errors="replace")

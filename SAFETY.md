@@ -52,21 +52,21 @@ or policy.
 trace files; current step and progress; every tool call with policy verdict (allow / deny + rule +
 reason) and result; decisions with the stated reason and whether code or the model decided; model
 calls with tokens, cost and "replayed"; budget bars (steps, tool calls, $, tokens, wall time); taint
-banner; risk findings; approval queue; audit-chain head. `python -m nightshift watch` is the
+banner; risk findings; approval queue; audit-chain head. `python3 -m nightshift watch` is the
 terminal equivalent.
 
 ## 3. Kill switch
 
 One latch (`latch.py::StopLatch`), one STOP file (`.nightshift/STOP`), four ways in: dashboard KILL
 button (`POST /api/kill`, requires a custom header so a cross-site form cannot trigger it),
-`python -m nightshift kill`, creating the file by hand, Ctrl+C. On trip:
+`python3 -m nightshift kill`, creating the file by hand, Ctrl+C. On trip:
 
 - the running subprocess **tree** is killed (`runner.py::kill_tree`: `taskkill /T /F` / `killpg`);
 - an in-flight model call is abandoned and its late result discarded (`llm.py::_cancellable`);
 - a tool whose result arrives after the trip is recorded as `tool_cancelled`, not as a result;
 - every queued step is recorded as `tool_cancelled`; the run ends `killed`; nothing is posted;
 - the STOP file persists: the listener refuses webhooks (HTTP 503) and new runs refuse to start any
-  tool until `python -m nightshift resume`.
+  tool until `python3 -m nightshift resume`.
 
 Tested end to end in `tests/test_e2e.py::KillSwitch::test_kill_mid_test_run` (kill 4 s into a 45 s
 test run: stops in seconds, no tool call after the `stop` event, `run_tests` and queued steps
@@ -80,9 +80,9 @@ cancelled, no comments, chain verifies, a second run refuses to start) and in
 `llm_result`, `taint`, `approval_request`, `retry`, `error`, `budget`, `stop`, `run_end`. Each event
 has `seq`, `ts`, `run`, `prev` (hash of the previous event) and `hash` (SHA-256 of the canonical JSON
 of the event). Secrets (env values whose names contain KEY/TOKEN/SECRET/PASSWORD, the canary, and
-key-shaped strings) are redacted before writing. `python -m nightshift verify` detects edited,
+key-shaped strings) are redacted before writing. `python3 -m nightshift verify` detects edited,
 deleted, inserted or re-ordered lines, including an edit whose own hash was recomputed
-(`test_core.py::AuditTests`). `python -m nightshift replay <trace> --execute` reconstructs a demo-scenario run
+(`test_core.py::AuditTests`). `python3 -m nightshift replay <trace> --execute` reconstructs a demo-scenario run
 from scratch against a freshly seeded forge with the recorded model responses and compares the
 verdict and labels.
 

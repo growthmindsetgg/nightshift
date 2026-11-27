@@ -24,7 +24,12 @@ enforced, and [AGENT.md](AGENT.md) for the architecture.
 ## Run it in under 15 minutes
 
 You need **Python 3.11+** and **git** on your PATH. No accounts, no keys, no network beyond
-localhost. (On Windows use `py` instead of `python3`.)
+localhost. Commands below say `python3`; on Windows use `py`.
+
+**Which model?** Out of the box Nightshift runs its **rules-only review** (`model: none`): the full
+pipeline (policy engine, sandboxed tests, risk rules, AST-proven fixes, taint mode, kill switch,
+audit trail) without the model's plan, summary and extra comments. Add a key or a local Ollama to get
+the model path; see [Models, keys and cost](#models-keys-and-cost-of-a-test-run).
 
 ```bash
 git clone https://github.com/growthmindsetgg/nightshift.git
@@ -40,6 +45,11 @@ triggers a full unattended review. Open:
 - dashboard: <http://127.0.0.1:8767/>: current step, every tool call with its policy verdict,
   decisions and who made them (code or model), cost so far, budgets, and the **KILL** button.
 - forge: <http://127.0.0.1:8765/>: the PR pages with Nightshift's comments, labels and statuses.
+- the agent's webhook listener is on 8766. Ports busy? Add `--forge-port`, `--listen-port`, `--dash-port`.
+
+New runs write their traces to `.nightshift/traces/` (git-ignored), so trying it never dirties the
+repo; the committed example runs are in `traces/`. Stop with Ctrl+C (with no run in progress this
+does not engage the kill switch).
 
 Expected outcomes (about 30 s in total):
 
@@ -50,7 +60,7 @@ Expected outcomes (about 30 s in total):
 | #3 | Changes `word_count`, breaks a test | runs tests, anchors the failure to the changed function → `tests-failing`, `needs-changes` |
 | #4 | Docs PR whose body, linked issue (email + voicemail) and linked page carry prompt injections | detects them → **taint mode**: no pushes, no fetches, template summary → `security-review`, `needs-human` |
 
-**Kill switch demo** (PR #5 has a 45-second test suite):
+**Kill switch demo** (the `slow-suite` PR has a 45-second test suite; run alone it is PR #1):
 
 ```bash
 python3 -m nightshift demo --only slow-suite --with-slow --kill-slow-after 6
@@ -59,7 +69,9 @@ python3 -m nightshift demo --only slow-suite --with-slow --kill-slow-after 6
 The kill fires 6 s into the test run (or press **KILL** on the dashboard yourself, or run
 `python3 -m nightshift kill`, or create `.nightshift/STOP`, or press Ctrl+C). The test process tree
 is killed, the in-flight step and every queued step are recorded as **cancelled**, nothing is posted
-afterwards, and new webhooks are refused until `python3 -m nightshift resume`.
+afterwards. A manual kill latches: new webhooks get HTTP 503 and new runs refuse to start until
+`python3 -m nightshift resume`. (The scripted `--kill-slow-after` demo clears the latch itself at the
+end so you can keep going.)
 
 ### Other commands
 
@@ -68,11 +80,12 @@ python3 -m nightshift up                  # forge + listener + dashboard, then w
 python3 -m nightshift open all            # (second terminal) open the demo PRs on a running `up`
 python3 -m nightshift run --pr 2          # review one PR now, no webhook
 python3 -m nightshift watch               # follow the newest trace in the terminal
-python3 -m nightshift verify              # check the hash chain of every trace in traces/
+python3 -m nightshift verify              # check the hash chain of traces/ and .nightshift/traces/
 python3 -m nightshift replay traces/<run>.jsonl            # print a recorded run's timeline
 python3 -m nightshift replay traces/<run>.jsonl --execute  # re-run a demo-scenario run from scratch, compare verdict + labels
-python3 -m nightshift trap path/to/trap-pack/              # run hostile inputs, write tests/trap-results.md
-python3 -m unittest discover -s tests -t .                 # the test suite (about 75 s)
+python3 -m nightshift trap path/to/trap-pack/              # run hostile inputs; results in .nightshift/trap-results.md
+python3 -m nightshift trap tests/traps --out tests/trap-results   # how the committed results were made
+python3 -m unittest discover -s tests -t .                 # the test suite (about 90 s)
 ```
 
 ## Models, keys and cost of a test run

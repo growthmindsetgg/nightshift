@@ -466,7 +466,7 @@ def serve(traces_dir: str | os.PathLike = "traces", state_dir: str | os.PathLike
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="nightshift.dashboard", description="Nightshift live dashboard")
-    ap.add_argument("--traces", default="traces")
+    ap.add_argument("--traces", default=".nightshift/traces")
     ap.add_argument("--state", default=".nightshift")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8767)
