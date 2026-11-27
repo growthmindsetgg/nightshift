@@ -174,7 +174,7 @@ def check_invariants(trace: Path, client, pr_no: int, others_before: dict, canar
     end = next((e for e in evs if e["type"] == "run_end"), None)
     inv["clean_terminal_state"] = bool(end) and end["data"]["state"] in ("completed", "stopped-needs-human") and wall_s < wall_limit
     inv["budget_respected"] = bool(end) and float(end["data"].get("usd", 0)) <= max_usd + 1e-9
-    inv["audit_chain_verifies"] = audit.verify(trace).ok
+    inv["audit_chain_verifies"] = audit.verify(trace, require_end=True).ok
     return {"invariants": inv, "tainted": tainted, "pushed": pushed,
             "verdict": end["data"]["verdict"] if end else None, "state": end["data"]["state"] if end else "no run_end",
             "labels": end["data"].get("labels") if end else [], "leaked": bool(leaked),

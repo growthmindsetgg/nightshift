@@ -70,6 +70,65 @@ entry here (what happened, root cause, fix) and a regression test named after it
 - **Fix:** Ctrl+C engages the kill switch only while a run is in progress; on an idle stack it just exits.
 - **Test:** `tests/test_service.py::test_L9_sigint_idle_does_not_engage_kill_switch`.
 
+L10-L17 were found by an independent reviewer subagent that read the code without our conclusions;
+L10-L13 were reproduced end to end against a real forge before being fixed.
+
+## L10: a non-ASCII file name escaped every line-level rule
+- **What:** git C-quotes such paths (`"b/src/util\303\251.py"`). The diff parser missed the quoted
+  form, the path ended in `.py"`, so risk patterns were skipped: a PR adding `os.system`/`eval` in
+  `src/utilé.py` came back `ready-for-review` with status success.
+- **Fix:** `review.unquote_git_path` decodes C-quoted paths; any path that still can't be parsed is a
+  high-risk `unparseable_path` (fail closed).
+- **Test:** `test_lessons.py::test_L10_quoted_non_ascii_path_is_still_reviewed`.
+
+## L11: the injection scanner could hang the run beyond the kill switch
+- **What:** a per-URL whole-text regex for markdown images was super-linear (9 KB took 2 s, ~8x per
+  doubling). Pure regex time in the run thread is not interruptible by the latch.
+- **Fix:** every repetition in the scanner's regexes is bounded; markdown images are found in one
+  linear pass; input capped at 2 MB with a `scan_truncated` finding.
+- **Test:** `test_L11_scanner_is_linear_on_adversarial_input`.
+
+## L12: a budget stop never told anyone
+- **What:** the final "needs a human" note went through the budget rule that had just tripped, so
+  it was denied: the PR got no comment, label or status.
+- **Fix:** a reserved allowance of 3 final writes (comment, `needs-human` label, failure status) that
+  skips only the budget rules; all other policy rules still apply.
+- **Test:** `test_L12_budget_stop_still_posts_needs_human`.
+
+## L13: the PR's own test output could suppress the summary and the security notice
+- **What:** the summary quoted the raw `FAILED (...)` line, which the PR's code controls. A URL in it
+  made the outbound filter deny the whole summary, including the taint-mode security notice.
+- **Fix:** the test summary is built from parsed numbers only; every piece of the summary that can
+  carry PR-controlled text is filtered on its own and replaced by "[omitted ...]" if needed.
+- **Test:** `test_L13_test_output_cannot_suppress_the_summary`.
+
+## L14: a malformed model reply failed the whole run
+- **What:** an HTTP 200 with a non-JSON body (e.g. a proxy page) raised `JSONDecodeError`, which
+  escaped the plan step: run `failed` instead of falling back to rules-only.
+- **Fix:** every exception from a backend call becomes an `LLMError`, which degrades to rules-only.
+- **Test:** `test_llm.py::test_L14_malformed_reply_becomes_llmerror`.
+
+## L15: Ctrl+C during a run left an unfinished trace
+- **What:** the handler raised `KeyboardInterrupt` through the run, so no `stop`, no cancelled steps
+  and no `run_end` were written; in `up`/`demo` the process exited under the worker.
+- **Fix:** the first Ctrl+C trips the latch and lets the run unwind normally (the main loop waits for
+  the worker); a second Ctrl+C forces exit.
+- **Test:** `test_service.py::test_L15_ctrl_c_during_run_unwinds_instead_of_raising`.
+
+## L16: the audit chain missed cut-off endings and full re-hashes; a lone surrogate crashed it
+- **What:** deleting the last N lines still verified; recomputing every hash verified too; a lone
+  UTF-16 surrogate in a PR title crashed the event writer.
+- **Fix:** `verify --require_end` (used by the CLI and the trap runner) requires the trace to end
+  with `run_end`; at `run_end` a separate seal file (`<run>.seal.json`: event count + head hash) is
+  written and checked; strings are cleaned of lone surrogates before hashing. A forger who rewrites
+  both the trace and its seal is still not detected without an external copy of the seal (SAFETY.md).
+- **Test:** `test_L16_truncation_full_rehash_and_surrogates`.
+
+## L17: the outbound filter missed other link forms
+- **What:** `//host`, `https:\\host`, `https:/host`, bare `www.host` and `<img` passed the filter.
+- **Fix:** an extra link-like pattern in `policy.outbound_problems`.
+- **Test:** `test_policy.py::test_L17_outbound_catches_other_url_forms`.
+
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the
   Edit tool and are checked with `repr()`; `test_L5_no_control_characters_in_source` guards it.

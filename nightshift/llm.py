@@ -154,7 +154,12 @@ class LLM:
         while True:
             attempt += 1
             try:
-                resp = self._cancellable(lambda: self._call(system, user, max_tokens))
+                try:
+                    resp = self._cancellable(lambda: self._call(system, user, max_tokens))
+                except (Stopped, LLMError):
+                    raise
+                except Exception as e:  # any malformed reply becomes an LLMError (LESSON L14)
+                    raise LLMError(f"malformed model response ({type(e).__name__}: {str(e)[:120]})") from None
                 break
             except Stopped:
                 raise

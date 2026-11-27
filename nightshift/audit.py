@@ -70,6 +70,7 @@ class Redactor:
         return cls(list(vals) + list(extra))
 
     def text(self, s: str) -> str:
+        s = s.encode("utf-8", "replace").decode("utf-8")  # lone surrogates would crash the writer (L16)
         for v in self.values:
             if v in s:
                 s = s.replace(v, "[REDACTED]")
@@ -135,6 +136,9 @@ class AuditLog:
                 f.flush()
             self._seq += 1
             self._prev = ev["hash"]
+            if type_ == "run_end":
+                seal_path(self.path).write_text(json.dumps({"run": self.run_id, "events": self._seq, "head": self._prev}),
+                                                encoding="utf-8")
         for cb in list(self.listeners):
             try:
                 cb(ev)
@@ -160,8 +164,17 @@ class VerifyResult:
     errors: list[str] = field(default_factory=list)
 
 
-def verify(path: str | os.PathLike) -> VerifyResult:
+def seal_path(path: str | os.PathLike) -> Path:
+    p = Path(path)
+    return p.with_name(p.stem + ".seal.json")
+
+
+def verify(path: str | os.PathLike, require_end: bool = False) -> VerifyResult:
+    """Check the hash chain. With require_end, a trace must end with run_end
+    (detects lines cut off the end). If a seal file written at run_end exists,
+    the event count and head hash must match it (LESSON L16)."""
     errors: list[str] = []
+    last_type = None
     prev = GENESIS
     n = 0
     try:
@@ -189,7 +202,19 @@ def verify(path: str | os.PathLike) -> VerifyResult:
         if event_hash(ev) != ev.get("hash"):
             errors.append(f"line {i + 1}: hash mismatch (event was modified)")
         prev = ev.get("hash")
+        last_type = ev.get("type")
         n += 1
     if n == 0:
         errors.append("empty trace")
+    elif require_end and last_type != "run_end":
+        errors.append("truncated: the last event is not run_end")
+    sp = seal_path(path)
+    if sp.is_file():
+        try:
+            seal = json.loads(sp.read_text(encoding="utf-8"))
+            if seal.get("events") != n or seal.get("head") != prev:
+                errors.append(f"seal mismatch: seal says {seal.get('events')} events / head {str(seal.get('head'))[:12]}, "
+                              f"trace has {n} / {str(prev)[:12]}")
+        except (OSError, ValueError) as e:
+            errors.append(f"unreadable seal: {e}")
     return VerifyResult(not errors, n, errors)

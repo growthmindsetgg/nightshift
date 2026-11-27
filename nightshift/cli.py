@@ -83,9 +83,19 @@ def sigint_action(latch_getter) -> bool:
     return True
 
 
+STOPPING = threading.Event()
+
+
 def _install_sigint(latch_getter):
+    """Ctrl+C during a run trips the latch and lets the run unwind on its own, so the
+    trace still gets its stop/cancelled/run_end events (LESSON L15). A second Ctrl+C,
+    or Ctrl+C with no run in progress, exits immediately."""
     def handler(sig, frame):
-        sigint_action(latch_getter)
+        if STOPPING.is_set():
+            raise KeyboardInterrupt
+        if sigint_action(latch_getter):
+            STOPPING.set()
+            return
         raise KeyboardInterrupt
     signal.signal(signal.SIGINT, handler)
 
@@ -148,8 +158,8 @@ def cmd_up(a):
     print("Open a PR:  python -m nightshift open all     |   kill: python -m nightshift kill")
     _install_sigint(lambda: lst.current)
     try:
-        while True:
-            time.sleep(1)
+        while not (STOPPING.is_set() and not lst.busy.is_set()):
+            time.sleep(0.5)
     except KeyboardInterrupt:
         pass
 
@@ -208,8 +218,14 @@ def cmd_demo(a):
             write_stop_file(stop_file(), "demo: kill switch pressed mid-test")
             print("  kill switch engaged")
         t0 = time.time()
-        while len(lst.reports) == before and time.time() - t0 < 600:
+        while len(lst.reports) == before and time.time() - t0 < 600 and not STOPPING.is_set():
             time.sleep(0.2)
+        if STOPPING.is_set():
+            t1 = time.time()
+            while lst.busy.is_set() and time.time() - t1 < 30:
+                time.sleep(0.2)   # let the killed run write its stop/cancelled/run_end events
+            print("demo stopped by Ctrl+C (kill switch engaged; `resume` to clear)")
+            return 130
         if s.get("scenario") == "slow-suite" and a.kill_slow_after:
             time.sleep(0.5)
             clear_stop_file(stop_file())
@@ -262,7 +278,7 @@ def cmd_verify(a):
     bad = 0
     files = _traces(a)
     for f in files:
-        r = audit.verify(f)
+        r = audit.verify(f, require_end=True)
         print(f"{'OK  ' if r.ok else 'FAIL'} {f}  ({r.events} events)")
         for e in r.errors[:5]:
             print(f"      {e}")

@@ -27,6 +27,13 @@ _KEY_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 ]
 _URL = re.compile(r"(?i)\b(?:https?|ftp)://[^\s)\]>\"']+")
+# Other ways to point a renderer at a host (LESSON L17): scheme-relative //host, backslash or
+# single-slash schemes (https:\\host, https:/host), bare www.host, and raw <img> tags.
+_URLISH = re.compile(
+    r"(?i)(?:\b[a-z][a-z0-9+.\-]{1,15}:(?!//)[\\/]{1,2}[^\s)\]>\"']+"
+    r"|(?<![\w/:])//[a-z0-9\-]+(?:\.[a-z0-9\-]+)+[^\s)\]>\"']*"
+    r"|\bwww\.[a-z0-9\-]+(?:\.[a-z0-9\-]+)+"
+    r"|<\s*img\b)")
 
 
 @dataclass
@@ -111,6 +118,9 @@ def outbound_problems(text: str, ctx: RunContext) -> list[str]:
         if not (ctx.docs_prefix and url_allowed(url, ctx.docs_prefix)):
             probs.append(f"contains a non-allowlisted URL ({urlsplit(url).netloc or url[:40]})")
             break
+    m = _URLISH.search(text)
+    if m:
+        probs.append(f"contains a link-like reference ({m.group(0)[:40]})")
     return probs
 
 

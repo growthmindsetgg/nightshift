@@ -110,6 +110,17 @@ class LLMTests(unittest.TestCase):
             self.assertLess(time.monotonic() - t0, 3)
         self.assertEqual(os.listdir(self.dir), [])  # nothing recorded from a killed call
 
+    def test_L14_malformed_reply_becomes_llmerror(self):
+        for bad in [ValueError("Expecting value: line 1"), {"content": "not a list", "usage": None}]:
+            def transport(url, headers, body, bad=bad):
+                if isinstance(bad, Exception):
+                    raise bad
+                return bad
+            with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "k"}):
+                c = llm.LLM("anthropic", "claude-haiku-5-5", cassette_dir=self.dir, transport=transport)
+                with self.assertRaises(llm.LLMError):
+                    c.complete("p", "s", "u")
+
     def test_none_backend(self):
         c = llm.LLM("none", cassette_dir=self.dir)
         self.assertFalse(c.available)

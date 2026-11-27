@@ -143,6 +143,36 @@ class Lessons(unittest.TestCase):
         finally:
             s.close()
 
+    def test_L16_truncation_full_rehash_and_surrogates(self):
+        import json, tempfile
+        from nightshift import audit
+        d = Path(tempfile.mkdtemp(prefix="ns-L16-"))
+        p = d / "run.jsonl"
+        log = audit.AuditLog(p, "r", redactor=audit.Redactor())
+        log.emit("run_start", title="bad \ud800 surrogate")      # must not crash
+        for i in range(3):
+            log.emit("step", name=f"s{i}")
+        log.emit("run_end", state="completed")
+        self.assertTrue(audit.verify(p, require_end=True).ok)
+        lines = p.read_text(encoding="utf-8").splitlines()
+        # 1. cut the last two lines off
+        p.write_text("\n".join(lines[:-2]) + "\n", encoding="utf-8")
+        self.assertFalse(audit.verify(p, require_end=True).ok)
+        # 2. rewrite every event and recompute the whole chain (a full forgery) -> seal mismatch
+        prev, out = audit.GENESIS, []
+        for ln in lines:
+            ev = json.loads(ln)
+            if ev["type"] == "step":
+                ev["data"]["name"] = "forged"
+            ev["prev"] = prev
+            ev["hash"] = audit.event_hash(ev)
+            prev = ev["hash"]
+            out.append(json.dumps(ev))
+        p.write_text("\n".join(out) + "\n", encoding="utf-8")
+        r = audit.verify(p, require_end=True)
+        self.assertFalse(r.ok)
+        self.assertTrue(any("seal mismatch" in e for e in r.errors))
+
     def test_L5_no_control_characters_in_source(self):
         root = Path(__file__).resolve().parents[1]
         for p in list((root / "nightshift").rglob("*.py")) + list((root / "tests").glob("*.py")):

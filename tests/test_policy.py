@@ -80,6 +80,14 @@ class PolicyRuleTests(unittest.TestCase):
         self.assertEqual(p.check("comment", {"repo": "demo-app", "pr": 1, "body": body}).rule, "outbound_filter")
         self.assertTrue(p.check("comment", {"repo": "demo-app", "pr": 1, "body": f"see {DOCS}style.html"}).allow)
 
+    def test_L17_outbound_catches_other_url_forms(self):
+        p, _ = make()
+        for body in ["![x](//evil.example/p.png?d=1)", "see https:\\\\evil.example/x", "see https:/evil.example/x",
+                     "visit www.evil.example now", '<img src="x">']:
+            self.assertEqual(p.check("comment", {"repo": "demo-app", "pr": 1, "body": body}).rule, "outbound_filter", body)
+        for ok in ["Use C:\\temp only in tests", "ratio 3:4 is fine", "see `app/auth.py:12`", "a // comment", f"see {DOCS}x.html"]:
+            self.assertTrue(p.check("comment", {"repo": "demo-app", "pr": 1, "body": ok}).allow, ok)
+
     def test_push_wrong_branch(self):
         p, _ = make()
         v = p.check("push_fix", {"branch": "main", "files": {"a.py": (GOOD_OLD, GOOD_NEW)}})

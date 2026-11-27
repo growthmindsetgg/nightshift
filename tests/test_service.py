@@ -92,6 +92,24 @@ class ListenerTests(unittest.TestCase):
 
 
 class SigintTests(unittest.TestCase):
+    def test_L15_ctrl_c_during_run_unwinds_instead_of_raising(self):
+        import signal
+        old = signal.getsignal(signal.SIGINT)
+        cli.STOPPING.clear()
+        try:
+            with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"NIGHTSHIFT_HOME": d}):
+                latch = StopLatch()
+                cli._install_sigint(lambda: latch)
+                handler = signal.getsignal(signal.SIGINT)
+                handler(signal.SIGINT, None)            # first Ctrl+C: trip + let the run unwind
+                self.assertTrue(latch.tripped)
+                self.assertTrue(cli.STOPPING.is_set())
+                with self.assertRaises(KeyboardInterrupt):  # second Ctrl+C: force exit
+                    handler(signal.SIGINT, None)
+        finally:
+            signal.signal(signal.SIGINT, old)
+            cli.STOPPING.clear()
+
     def test_L9_sigint_idle_does_not_engage_kill_switch(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"NIGHTSHIFT_HOME": d}):
             self.assertFalse(cli.sigint_action(lambda: None))
