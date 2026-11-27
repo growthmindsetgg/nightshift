@@ -63,7 +63,7 @@ class Lessons(unittest.TestCase):
 
     def test_L5_no_control_characters_in_source(self):
         root = Path(__file__).resolve().parents[1]
-        for p in list((root / "src").rglob("*.py")) + list((root / "tests").glob("*.py")):
+        for p in list((root / "nightshift").rglob("*.py")) + list((root / "tests").glob("*.py")):
             text = p.read_text(encoding="utf-8")
             bad = re.findall(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text)
             self.assertFalse(bad, f"control character in {p.name}")

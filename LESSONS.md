@@ -8,7 +8,7 @@ entry here (what happened, root cause, fix) and a regression test named after it
 - **What:** replay keys are hashes of the prompt. The prompt contained the forge's port, the sandbox's
   temp path, Windows `\` separators and test timings (`Ran 17 tests in 0.004s`), so a judge's replay
   on Linux would miss every cassette.
-- **Fix:** `_Run._stable()` strips these before every model call (`src/nightshift/agent.py`).
+- **Fix:** `_Run._stable()` strips these before every model call (`nightshift/agent.py`).
 - **Test:** `tests/test_lessons.py::test_L1_prompt_is_machine_independent`.
 
 ## L2: retries before the trace existed were invisible
