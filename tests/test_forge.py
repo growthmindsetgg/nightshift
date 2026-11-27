@@ -410,3 +410,13 @@ class TestForge(ForgeTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MarkdownSubsetTests(unittest.TestCase):
+    def test_md_is_escaped_first(self):
+        from nightshift.forge.webview import md_html
+        out = md_html("## Head" + chr(10) + "- **b** `c`" + chr(10) + "<script>x</script> <img src=x onerror=1>")
+        self.assertIn("<b>b</b>", out)
+        self.assertIn("<code>c</code>", out)
+        self.assertNotIn("<script>", out)
+        self.assertNotIn("<img", out)

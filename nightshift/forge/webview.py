@@ -26,6 +26,8 @@ CSS = """
 --accent:#58a6ff;--add-bg:rgba(46,160,67,.18);--add-fg:#7ee787;--del-bg:rgba(248,81,73,.18);--del-fg:#ffa198;
 --hunk:#a5d6ff;--ok:#3fb950;--bad:#f85149;--warn:#d29922}
 *{box-sizing:border-box}
+.md{line-height:1.55;white-space:normal}.md .mdh{font-weight:700;font-size:15px;margin:2px 0 6px}
+.md ul.md{margin:4px 0 4px 18px;padding:0}.md .gap{height:8px}.md code{font-size:12px}
 html,body{margin:0;background:var(--bg);color:var(--fg);
 font:15px/1.5 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
@@ -164,9 +166,41 @@ def _code_html(text: str) -> str:
     return out
 
 
+_MD_BOLD = re.compile(r"\*\*(.+?)\*\*")
+_MD_CODE = re.compile(r"`([^`]+)`")
+_MD_ITAL = re.compile(r"(?<![\w*])_(\S(?:.*?\S)?)_(?![\w*])")
+
+
+def md_html(text) -> str:
+    """A tiny, safe Markdown subset for comments: the text is HTML-escaped FIRST,
+    then headings, bullet lists, **bold**, `code` and _italic_ are applied to the
+    escaped text, so no markup from the comment itself can survive."""
+    out, in_list = [], False
+    for line in esc(text).split("\n"):
+        inline = _MD_ITAL.sub(r"<i>\1</i>", _MD_BOLD.sub(r"<b>\1</b>", _MD_CODE.sub(r"<code>\1</code>", line)))
+        if line.startswith("- "):
+            if not in_list:
+                out.append('<ul class="md">')
+                in_list = True
+            out.append("<li>%s</li>" % inline[2:])
+            continue
+        if in_list:
+            out.append("</ul>")
+            in_list = False
+        if line.startswith("## "):
+            out.append('<div class="mdh">%s</div>' % inline[3:])
+        elif line.strip():
+            out.append("<div>%s</div>" % inline)
+        else:
+            out.append('<div class="gap"></div>')
+    if in_list:
+        out.append("</ul>")
+    return "".join(out)
+
+
 def _comment_html(c) -> str:
-    return ('<div class="lc"><div class="who"><b>%s</b> &middot; %s</div><div class="text">%s</div></div>'
-            % (esc(c.get("author")), esc(c.get("created")), esc(c.get("body"))))
+    return ('<div class="lc"><div class="who"><b>%s</b> &middot; %s</div><div class="text md">%s</div></div>'
+            % (esc(c.get("author")), esc(c.get("created")), md_html(c.get("body"))))
 
 
 def render_diff(diff: bytes, line_comments: list) -> str:
@@ -296,8 +330,8 @@ def render_pr(repo: str, pr: dict, diff: bytes, head_sha=None, base_sha=None, is
     if general:
         for c in general:
             body.append('<div class="card"><div class="hd"><b>%s</b> commented &middot; %s</div>'
-                        '<div class="bd"><pre class="text">%s</pre></div></div>'
-                        % (esc(c.get("author")), esc(c.get("created")), esc(c.get("body"))))
+                        '<div class="bd md">%s</div></div>'
+                        % (esc(c.get("author")), esc(c.get("created")), md_html(c.get("body"))))
     else:
         body.append('<p class="empty">No comments yet.</p>')
 
