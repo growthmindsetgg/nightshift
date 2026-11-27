@@ -4,6 +4,8 @@
 risky changes, leaves line comments on real changed lines, pushes only fixes it can *prove* are
 harmless, and refuses anything it can't undo.
 
+**Demo video (about 1.5 min, no account needed):** [nightshift-demo.webm](https://github.com/growthmindsetgg/nightshift/releases/download/demo-video/nightshift-demo.webm) — one real unattended run: four PRs reviewed, a prompt injection caught, the kill switch pressed mid-test, the audit chain checked. ([release page](https://github.com/growthmindsetgg/nightshift/releases/tag/demo-video))
+
 Track: **Developer Workflow** (Agentware 2026). Python ≥ 3.11, standard library only: there is
 nothing to `pip install`.
 
