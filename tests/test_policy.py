@@ -162,6 +162,14 @@ class NormalizerTests(unittest.TestCase):
         plan = normalizer.plan_fixes({"bad.py": "def (:\n  \n"})
         self.assertEqual(plan.fixes, [])
 
+    def test_L18_reexports_side_effects_and_init_kept(self):
+        self.assertIn("from typing import Optional", normalizer.normalize_python("from typing import Optional   \nx = 1\n"))
+        self.assertIn("import this", normalizer.normalize_python("import this\nx = 1  \n"))
+        self.assertIn("import os", normalizer.normalize_python("import os\n__all__ = ['x']\nx = 1\n"))
+        plan = normalizer.plan_fixes({"pkg/__init__.py": "import os\nx = 1   \n"})
+        self.assertIn("import os", plan.fixes[0].new)
+        self.assertEqual(normalizer.normalize_python("import os\nx = 1\n"), "x = 1\n")
+
     def test_crlf(self):
         old = "x = 1\r\ny = 2\r\n"
         self.assertEqual(normalizer.normalize_python(old), "x = 1\ny = 2\n")

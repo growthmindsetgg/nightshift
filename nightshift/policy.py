@@ -197,7 +197,7 @@ class Policy:
             old, new = pair
             if not path.endswith(".py"):
                 return Verdict(False, "push_not_python", f"{path}: only Python files can be proven equivalent")
-            ok, why = normalizer.equivalent(old, new)
+            ok, why = normalizer.equivalent(old, new, normalizer.import_removal_allowed(path))
             if not ok:
                 return Verdict(False, "push_not_equivalent", f"{path}: {why}")
             total += normalizer.changed_line_count(old, new)

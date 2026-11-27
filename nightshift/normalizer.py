@@ -24,6 +24,16 @@ STDLIB = set(getattr(sys, "stdlib_module_names", ())) or {
     "functools", "pathlib", "subprocess", "hashlib", "hmac", "string", "random",
 }
 MAX_CHANGED_LINES = 200
+# Only plain `import <module>` statements of these modules may be removed when unused: importing
+# them has no side effect, and a module-level `import os` is not an API other files rely on.
+# `from x import y` is never removed (it may be a re-export), nor anything in __init__.py (L18).
+SAFE_IMPORT_MODULES = {
+    "os", "sys", "re", "json", "time", "math", "typing", "collections", "itertools", "functools",
+    "pathlib", "subprocess", "hashlib", "hmac", "string", "random", "datetime", "dataclasses", "enum",
+    "abc", "io", "shutil", "tempfile", "textwrap", "copy", "operator", "statistics", "decimal",
+    "fractions", "uuid", "base64", "struct", "glob", "fnmatch", "contextlib", "types", "bisect",
+    "heapq", "calendar", "pprint", "unicodedata", "difflib", "csv", "zlib", "secrets",
+}
 
 
 def _used_names(tree: ast.AST) -> set[str]:
@@ -48,40 +58,39 @@ def _bound_name(alias: ast.alias) -> str:
 
 
 def unused_stdlib_imports(tree: ast.Module) -> list[ast.stmt]:
-    """Top-level `import x` / `from x import y` statements whose every bound
-    name is unused and whose module is in the standard library."""
+    """Top-level plain `import x` statements whose every bound name is unused
+    and whose modules are all in SAFE_IMPORT_MODULES (LESSON L18)."""
     used = _used_names(tree)
+    if "__all__" in used:
+        return []
     out = []
     for stmt in tree.body:
-        if isinstance(stmt, ast.Import):
-            mods = [a.name.split(".")[0] for a in stmt.names]
-        elif isinstance(stmt, ast.ImportFrom) and stmt.level == 0 and stmt.module:
-            if stmt.module == "__future__":
-                continue
-            mods = [stmt.module.split(".")[0]]
-            if any(a.name == "*" for a in stmt.names):
-                continue
-        else:
+        if not isinstance(stmt, ast.Import):
             continue
-        if all(m in STDLIB for m in mods) and all(_bound_name(a) not in used for a in stmt.names):
+        mods = [a.name.split(".")[0] for a in stmt.names]
+        if all(m in SAFE_IMPORT_MODULES for m in mods) and all(_bound_name(a) not in used for a in stmt.names):
             out.append(stmt)
     return out
 
 
-def _canonical_dump(src: str) -> str:
+def _canonical_dump(src: str, allow_import_removal: bool = True) -> str:
     tree = ast.parse(src)
-    drop = {id(s) for s in unused_stdlib_imports(tree)}
+    drop = {id(s) for s in unused_stdlib_imports(tree)} if allow_import_removal else set()
     tree.body = [s for s in tree.body if id(s) not in drop]
     return ast.dump(tree, include_attributes=False)
 
 
-def equivalent(old: str, new: str) -> tuple[bool, str]:
+def import_removal_allowed(path: str) -> bool:
+    return not path.replace("\\", "/").rsplit("/", 1)[-1] == "__init__.py"
+
+
+def equivalent(old: str, new: str, allow_import_removal: bool = True) -> tuple[bool, str]:
     try:
-        a = _canonical_dump(old)
+        a = _canonical_dump(old, allow_import_removal)
     except SyntaxError as e:
         return False, f"original does not parse: {e.msg} (line {e.lineno})"
     try:
-        b = _canonical_dump(new)
+        b = _canonical_dump(new, allow_import_removal)
     except SyntaxError as e:
         return False, f"fixed file does not parse: {e.msg} (line {e.lineno})"
     if a != b:
@@ -89,7 +98,7 @@ def equivalent(old: str, new: str) -> tuple[bool, str]:
     return True, "AST-equivalent"
 
 
-def normalize_python(src: str) -> str:
+def normalize_python(src: str, allow_import_removal: bool = True) -> str:
     text = src.replace("\r\n", "\n").replace("\r", "\n")
     lines = []
     for line in text.split("\n"):
@@ -99,6 +108,8 @@ def normalize_python(src: str) -> str:
         lines.append(indent + stripped[indent_len:])
     text = "\n".join(lines).rstrip("\n") + "\n" if text.strip() else text
     # unused stdlib imports (single-line statements only)
+    if not allow_import_removal:
+        return text
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -144,10 +155,11 @@ def plan_fixes(files: dict[str, str]) -> FixPlan:
     for path, old in sorted(files.items()):
         if not path.endswith(".py"):
             continue
-        new = normalize_python(old)
+        allow = import_removal_allowed(path)
+        new = normalize_python(old, allow)
         if new == old:
             continue
-        ok, proof = equivalent(old, new)
+        ok, proof = equivalent(old, new, allow)
         if not ok:
             plan.refused.append((path, proof))
             continue

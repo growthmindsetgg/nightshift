@@ -173,6 +173,28 @@ class Lessons(unittest.TestCase):
         self.assertFalse(r.ok)
         self.assertTrue(any("seal mismatch" in e for e in r.errors))
 
+    def test_L18_fix_commit_must_pass_tests_before_push(self):
+        nl = chr(10)
+        s = Stack()
+        try:
+            test = nl.join(["import pathlib, unittest",
+                            "class T(unittest.TestCase):",
+                            "    def test_depends_on_whitespace(self):",
+                            "        src = (pathlib.Path(__file__).resolve().parents[1] / 'app' / 'extra.py').read_text()",
+                            "        self.assertIn('   ' + chr(10), src)", ""])
+            pr = make_pr(s, "l18", {"app/extra.py": "X = 1   " + nl, "tests/test_l18.py": test})
+            head_before = s.client.get_pr("demo-app", pr["number"])["head_sha"]
+            ag, _ = s.agent()
+            rep = ag.review("demo-app", pr["number"])
+            self.assertEqual(rep.state, "completed")
+            self.assertFalse(rep.fix_pushed)
+            self.assertEqual(s.client.get_pr("demo-app", pr["number"])["head_sha"], head_before)
+            from tests.test_e2e import events
+            self.assertTrue(any(e["type"] == "decision" and e["data"]["what"] == "fix" and "tests fail on the fix commit" in e["data"]["reason"]
+                                for e in events(rep)))
+        finally:
+            s.close()
+
     def test_L5_no_control_characters_in_source(self):
         root = Path(__file__).resolve().parents[1]
         for p in list((root / "nightshift").rglob("*.py")) + list((root / "tests").glob("*.py")):

@@ -619,11 +619,16 @@ class _Run:
             self.fixed = plan.fixes
         except PolicyDenied as e:
             self.decide("fix", "refused by policy", e.reason)
+        except Stopped:
+            raise
+        except Exception as e:  # e.g. tests fail on the fix commit, push rejected: keep the review
+            self.decide("fix", "not pushed", str(e)[:300])
 
     def _fresh_clone(self) -> Path:
         repos = {x.get("name"): x for x in (self.forge.list_repos() or [])}
         root = Path(tempfile.mkdtemp(prefix="nightshift-fix-", dir=self.a.cfg.work_dir))
         self._fix_root = root
+        self._fix_clone_url = repos[self.ctx.repo]["clone_url"]
         env = runner.scrubbed_env()
         g = ["git", "-c", "core.autocrlf=false", "-c", "advice.detachedHead=false"]
         res = runner.run(g + ["clone", "-q", "--no-hardlinks", repos[self.ctx.repo]["clone_url"], str(root / "repo")],
@@ -659,13 +664,22 @@ class _Run:
         res = runner.run(g + ["commit", "-q", "-m", msg], cwd=str(repo), timeout=30, env=env)
         if not res.ok:
             raise RuntimeError(f"commit failed: {res.output[-200:]}")
-        # plain push of HEAD to the PR branch: no --force; the bare repo also denies non-fast-forwards
-        res = runner.run(g + ["push", "-q", "origin", f"HEAD:refs/heads/{branch}"], cwd=str(repo),
+        sha = runner.run(["git", "rev-parse", "HEAD"], cwd=str(repo), timeout=10, env=env).output.strip()
+        # LESSON L18: the fix commit itself must pass the tests before it is pushed. The tests may
+        # dirty this clone, but what gets pushed is the commit recorded above, to the forge URL
+        # (not a remote name the tests could rewrite).
+        tr = runner.run(runner.python_argv(self.repo_cfg["command"]), cwd=str(repo), timeout=self.repo_cfg["timeout_s"],
+                        latch=self.latch, env=runner.scrubbed_env({"NIGHTSHIFT_SANDBOX": "1"}), max_output=20_000)
+        if tr.cancelled:
+            raise Stopped(self.latch.reason or "kill switch engaged")
+        if not tr.ok:
+            raise RuntimeError("tests fail on the fix commit; nothing pushed")
+        # plain push of that commit to the PR branch: no --force; the bare repo also denies non-fast-forwards
+        res = runner.run(g + ["push", "-q", self._fix_clone_url, f"{sha}:refs/heads/{branch}"], cwd=str(repo),
                          timeout=60, latch=self.latch, env=env)
         if not res.ok:
             raise RuntimeError(f"push rejected: {res.output[-300:]}")
-        sha = runner.run(["git", "rev-parse", "HEAD"], cwd=str(repo), timeout=10, env=env).output.strip()
-        return {"pushed": sha[:12], "branch": branch, "files": list(files)}
+        return {"pushed": sha[:12], "branch": branch, "files": list(files), "tests_on_fix_commit": "passed"}
 
     # ------------------------------------------------------------------ report
     def _key(self, *parts) -> str:
