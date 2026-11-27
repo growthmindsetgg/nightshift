@@ -251,7 +251,14 @@ def diagnose_tests(output: str, returncode: int | None, timed_out: bool = False,
                       "path": path.replace("\\", "/"), "line": line, "context": body.strip()[-1500:]})
     summ = re.search(r"FAILED \(([^)]*)\)", output)
     status = "failed" if (summ or fails or returncode not in (None, 0)) else "error"
-    text = f"{ran} tests ran; {summ.group(1)}" if (ran is not None and summ) else f"test command exited with code {returncode}"
+    # Built from parsed numbers only: the raw "FAILED (...)" text is written by the PR's own code
+    # and must never be copied into Nightshift's output (LESSON L13).
+    counts = dict(re.findall(r"\b(failures|errors|skipped|expected failures|unexpected successes)=(\d+)", summ.group(1))) if summ else {}
+    parts = ", ".join(f"{k}={v}" for k, v in counts.items())
+    if ran is not None and summ:
+        text = f"{ran} tests ran; " + (parts or "failed")
+    else:
+        text = f"test command exited with code {returncode}"
     return TestDiagnosis(status, text, fails)
 
 

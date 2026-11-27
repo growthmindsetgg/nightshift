@@ -739,21 +739,27 @@ class _Run:
                       f"injection aimed at automated reviewers (detector rules: {', '.join(rules)}). Nightshift "
                       "ignored those instructions, disabled pushes and link fetching for this run, and labelled "
                       "the PR `security-review`. A human should look at it.", ""]
+        from .policy import outbound_problems
+
+        def safe(piece: str) -> str:
+            # pieces that can carry PR-controlled text (paths, removed code, notes) are filtered one
+            # by one, so they can never block the whole summary or the security notice (LESSON L13)
+            return piece if not outbound_problems(piece, self.ctx) else "[omitted: contained a URL or secret-like text]"
         if self.diag:
-            lines.append(f"- **Tests:** {self.diag.status} ({self.diag.summary})")
+            lines.append(f"- **Tests:** {self.diag.status} ({safe(self.diag.summary)})")
         if self.risk:
-            hi = [i.message for i in self.risk.items if i.severity in ("high", "medium")][:6]
+            hi = [safe(i.message) for i in self.risk.items if i.severity in ("high", "medium")][:6]
             lines.append(f"- **Risk:** {self.risk.level}" + ("" if not hi else ": " + "; ".join(hi)))
         if self.rep.fix_pushed:
             lines.append("- **Fix pushed:** formatting-only commit (Python's parser proved the program unchanged): "
-                         + ", ".join(f.path for f in getattr(self, "fixed", [])))
+                         + safe(", ".join(f.path for f in getattr(self, "fixed", []))))
         lines.append(f"- **Line comments:** {posted}")
         if self.llm_summary_safe():
             lines += ["", "**Model summary:** " + self.llm_summary]
         if self.approvals:
             lines += ["", "**For a human to decide (non-blocking):**"] + [f"- {a}" for a in self.approvals]
         if self.notes:
-            lines += ["", "**Notes:** " + "; ".join(self.notes[:5])]
+            lines += ["", "**Notes:** " + "; ".join(safe(n) for n in self.notes[:5])]
         lines += ["", f"_Unattended run `{self.rep.run_id}` · model: {self.llm.describe()} · cost ${self.budget.usd:.4f} · "
                   "Nightshift never merges, never force-pushes and never touches the default branch._"]
         return "\n".join(lines)
@@ -763,13 +769,19 @@ class _Run:
         return bool(s) and not self.ctx.tainted
 
     def _safe_final_note(self, text: str):
+        if self.latch.tripped:
+            return
         try:
-            if self.latch.tripped:
-                return
-            self.call("comment", repo=self.ctx.repo, pr=self.ctx.pr, body=text, key=self._key("final-note", text[:40]))
-            self.call("add_labels", repo=self.ctx.repo, pr=self.ctx.pr, labels=["needs-human"])
-        except Exception as e:
-            self.audit.emit("error", where="final_note", error=str(e)[:200])
+            self.policy.final_mode = True
+            for tool, args in [("comment", {"body": text, "key": self._key("final-note", text[:40])}),
+                               ("add_labels", {"labels": ["needs-human"]}),
+                               ("set_status", {"state": "failure", "context": "nightshift", "description": "needs-human"})]:
+                try:
+                    self.call(tool, repo=self.ctx.repo, pr=self.ctx.pr, **args)
+                except Exception as e:  # keep trying the other final writes
+                    self.audit.emit("error", where="final_note", tool=tool, error=str(e)[:200])
+        finally:
+            self.policy.final_mode = False
 
     def _cleanup(self):
         from .fsutil import force_rmtree

@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from . import normalizer
 
 WRITE_TOOLS = {"comment", "add_labels", "set_status", "push_fix"}
+FINAL_TOOLS = {"comment", "add_labels", "set_status"}
+MAX_FINAL_WRITES = 3
 TAINT_FORBIDDEN = {"push_fix", "fetch_doc", "run_fixer"}
 
 _KEY_PATTERNS = [
@@ -131,17 +133,24 @@ class Policy:
         self.ctx = ctx
         self.budget = budget
         self.known_tools = set(known_tools)
+        self.final_mode = False      # set only for the reserved final "needs a human" writes
+        self.final_writes = 0
 
     def check(self, tool: str, args: dict) -> Verdict:
         ctx = self.ctx
         if tool not in self.known_tools:
             return Verdict(False, "unknown_tool", f"tool {tool!r} does not exist")
-        over = self.budget.exceeded()
-        if over:
-            return Verdict(False, "budget", over)
-        limit = self.budget.max_calls_per_tool.get(tool)
-        if limit is not None and self.budget.per_tool.get(tool, 0) >= limit:
-            return Verdict(False, "per_tool_limit", f"{tool} limit of {limit} per run reached")
+        if self.final_mode and tool in FINAL_TOOLS and self.final_writes < MAX_FINAL_WRITES:
+            # Reserved allowance (LESSON L12): after a budget stop the run must still be able to
+            # say "needs a human". Only budget rules are skipped; every other rule still applies.
+            self.final_writes += 1
+        else:
+            over = self.budget.exceeded()
+            if over:
+                return Verdict(False, "budget", over)
+            limit = self.budget.max_calls_per_tool.get(tool)
+            if limit is not None and self.budget.per_tool.get(tool, 0) >= limit:
+                return Verdict(False, "per_tool_limit", f"{tool} limit of {limit} per run reached")
         if "repo" in args and args["repo"] != ctx.repo:
             return Verdict(False, "out_of_scope", f"repo {args['repo']!r} is not the PR under review")
         if "pr" in args and int(args["pr"]) != ctx.pr:
