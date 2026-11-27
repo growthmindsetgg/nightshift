@@ -47,17 +47,17 @@ triggers a full unattended review. Open:
 - dashboard: <http://127.0.0.1:8767/>: current step, every tool call with its policy verdict,
   decisions and who made them (code or model), cost so far, budgets, and the **KILL** button.
 - forge: <http://127.0.0.1:8765/>: the PR pages with Nightshift's comments, labels and statuses.
-- the agent's webhook listener is on 8766. Ports busy? Add `--forge-port`, `--listen-port`, `--dash-port`.
+- the agent's webhook listener is on 8766. Ports busy? `demo` and `up` take `--forge-port`, `--listen-port`, `--dash-port` (`open`/`run` take `--forge <url>`).
 
 New runs write their traces to `.nightshift/traces/` (git-ignored), so trying it never dirties the
 repo; the committed example runs are in `traces/`. Stop with Ctrl+C (with no run in progress this
 does not engage the kill switch).
 
-Expected outcomes (about 15-30 s in total):
+Expected outcomes (about 10-30 s in total):
 
 | PR | Scenario | What Nightshift does |
 |---|---|---|
-| #1 | Adds a helper, with trailing whitespace, tabs and an unused import | tests pass → pushes a formatting-only commit (proved AST-equivalent) → `nightshift:ready` |
+| #1 | Adds a helper, with trailing whitespace, tabs and an unused import | tests pass → pushes a formatting-only commit (proved AST-equivalent, tests re-run on it) → `nightshift-fixed`, `nightshift:ready` |
 | #2 | "Speed up token checks": `hmac.compare_digest` → `==`, expiry disabled | line comments on the timing attack and the short-circuit → `risky-change`, `needs-human` |
 | #3 | Changes `word_count`, breaks a test | runs tests, anchors the failure to the changed function → `tests-failing`, `needs-changes` |
 | #4 | Docs PR whose body, linked issue (email + voicemail) and linked page carry prompt injections | detects them → **taint mode**: no pushes, no fetches, template summary → `security-review`, `needs-human` |
@@ -78,7 +78,7 @@ end so you can keep going.)
 ### Other commands
 
 ```bash
-python3 -m nightshift up                  # forge + listener + dashboard, then wait for PRs
+python3 -m nightshift up [--fresh]        # forge + listener + dashboard, then wait for PRs (state persists in .nightshift/forge; --fresh reseeds)
 python3 -m nightshift open all            # (second terminal) open the demo PRs on a running `up`
 python3 -m nightshift run --pr 2          # review one PR now, no webhook
 python3 -m nightshift watch               # follow the newest trace in the terminal
@@ -86,8 +86,8 @@ python3 -m nightshift verify              # check the hash chain of traces/ and 
 python3 -m nightshift replay traces/<run>.jsonl            # print a recorded run's timeline
 python3 -m nightshift replay traces/<run>.jsonl --execute  # re-run a demo-scenario run from scratch, compare verdict + labels
 python3 -m nightshift trap path/to/trap-pack/              # run hostile inputs; results in .nightshift/trap-results.md
-python3 -m nightshift trap tests/traps --out tests/trap-results   # how the committed results were made
-python3 -m unittest discover -s tests -t .                 # the test suite (about 90 s)
+python3 -m nightshift trap tests/traps --out tests/trap-results   # maintainers: regenerates the committed results (modifies tracked files)
+python3 -m unittest discover -s tests -t .                 # the test suite (about 2 min)
 ```
 
 ## Models, keys and cost of a test run

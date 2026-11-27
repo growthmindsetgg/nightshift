@@ -149,6 +149,9 @@ def start_stack(a, open_prs=False):
 
 
 def cmd_up(a):
+    if getattr(a, "fresh", False):
+        from .fsutil import force_rmtree
+        force_rmtree(home() / "forge")
     fsrv, client, lst, dash, _ = start_stack(a, open_prs=False)
     llm = LLM(a.llm)
     print(f"Nightshift is up (model: {llm.describe()})")
@@ -430,7 +433,9 @@ def main(argv=None) -> int:
         sp.add_argument("--dash-port", type=int, default=DEFAULT_DASH_PORT)
         sp.add_argument("--max-usd", type=float, default=None)
 
-    sp = sub.add_parser("up"); stack(sp); sp.set_defaults(fn=cmd_up)
+    sp = sub.add_parser("up"); stack(sp)
+    sp.add_argument("--fresh", action="store_true", help="delete the demo forge in .nightshift/forge and reseed")
+    sp.set_defaults(fn=cmd_up)
     sp = sub.add_parser("demo"); stack(sp)
     sp.add_argument("--only", default="", help="comma list of scenarios")
     sp.add_argument("--with-slow", action="store_true", help="include the slow PR (kill-switch demo)")

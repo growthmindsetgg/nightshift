@@ -89,7 +89,7 @@ degrades the rest of the run to the rules-only review and says so in the trace a
   subprocess tree (`taskkill /T /F` on Windows, `killpg` on POSIX), abandons the in-flight model
   call, records the running and queued steps as `tool_cancelled`, and refuses new work until
   `nightshift resume`.
-- **Audit trail** (`audit.py`): one append-only JSONL file per run in `traces/`; every observation,
+- **Audit trail** (`audit.py`): one append-only JSONL file per run (new runs: `.nightshift/traces/`; committed examples: `traces/`); every observation,
   decision, policy verdict, tool call, result, model call, retry, error and stop, with secrets
   redacted, each event carrying the SHA-256 of the previous one. `nightshift verify` checks the
   chain (edits, deletions, re-ordering and re-hashed forgeries are detected); `nightshift replay`

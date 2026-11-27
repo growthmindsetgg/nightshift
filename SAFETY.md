@@ -65,7 +65,7 @@ terminal equivalent.
 
 One latch (`latch.py::StopLatch`), one STOP file (`.nightshift/STOP`), four ways in: dashboard KILL
 button (`POST /api/kill`, requires a custom header so a cross-site form cannot trigger it),
-`python3 -m nightshift kill`, creating the file by hand, Ctrl+C. On trip:
+`python3 -m nightshift kill`, creating the file by hand, Ctrl+C while a run is in progress (Ctrl+C on an idle stack just exits; a second Ctrl+C forces exit). On trip:
 
 - every process the run started is killed: each subprocess runs in a Windows Job Object with
   kill-on-close (POSIX: its own process group), so even detached grandchildren die
@@ -86,7 +86,7 @@ grandchild does not survive).
 
 ## 4. Audit trail
 
-`audit.py`: one append-only JSONL per run in `traces/`. Event types: `run_start`, `step`,
+`audit.py`: one append-only JSONL per run (new runs write to `.nightshift/traces/`; the committed examples are in `traces/`). Event types: `run_start`, `step`,
 `observation`, `decision`, `policy`, `tool_call`, `tool_result`, `tool_cancelled`, `llm_call`,
 `llm_result`, `taint`, `approval_request`, `retry`, `error`, `budget`, `stop`, `run_end`. Each event
 has `seq`, `ts`, `run`, `prev` (hash of the previous event) and `hash` (SHA-256 of the canonical JSON

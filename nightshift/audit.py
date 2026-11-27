@@ -57,10 +57,14 @@ class Redactor:
         self.values = sorted({v for v in extra_values if v and len(v) >= 6}, key=len, reverse=True)
         # Local home-directory paths (they contain the operator's user name) become "~".
         self.home = []
+        self.cwd = []
         if scrub_home:
             h = str(Path.home())
             if len(h) > 3:
                 self.home = sorted({h, h.replace("\\", "/")}, key=len, reverse=True)
+            c = os.getcwd()
+            if len(c) > 3 and c != h:
+                self.cwd = sorted({c, c.replace("\\", "/")}, key=len, reverse=True)
 
     @classmethod
     def from_env(cls, env: dict | None = None, extra: Iterable[str] = ()) -> "Redactor":
@@ -76,6 +80,9 @@ class Redactor:
                 s = s.replace(v, "[REDACTED]")
         for p in _SECRET_PATTERNS:
             s = p.sub("[REDACTED]", s)
+        for c in self.cwd:  # the working directory (e.g. the repo checkout) becomes "."
+            if c in s:
+                s = s.replace(c, ".")
         for h in self.home:
             if h in s:
                 s = s.replace(h, "~")

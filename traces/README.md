@@ -1,8 +1,8 @@
 # traces/
 
 Real unattended runs. One append-only, hash-chained JSONL file per run (format in
-[SAFETY.md](../SAFETY.md#4-audit-trail)). Check them all with `python -m nightshift verify`, read one with
-`python -m nightshift replay traces/<file>.jsonl`, or re-execute one from scratch with `--execute`.
+[SAFETY.md](../SAFETY.md#4-audit-trail)). Check them all with `python3 -m nightshift verify`, read one with
+`python3 -m nightshift replay traces/<file>.jsonl`, or re-execute one from scratch with `--execute`.
 
 | File | What happened |
 |---|---|
