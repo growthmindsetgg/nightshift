@@ -43,6 +43,17 @@ entry here (what happened, root cause, fix) and a regression test named after it
   failure instead of hiding it.
 - **Test:** `tests/test_lessons.py::test_L6_force_rmtree_removes_read_only_git_objects`.
 
+## L7: a PR's tests could smuggle code into the "harmless" fix
+- **Found:** design review by an independent reviewer (before any live incident).
+- **What:** the fixer read the changed files from the sandbox *after* the PR's tests had run there. A
+  test could append code with trailing whitespace to a source file; the normaliser would strip the
+  whitespace, the AST check (sandbox file vs normalised sandbox file) would pass, and Nightshift would
+  push the test's code to the PR branch as a "formatting fix". A test could also plant git hooks.
+- **Fix:** fixes are computed and pushed from a **fresh clone** of the reviewed head commit (HEAD
+  verified), files are re-checked just before writing, and commit/push run with `core.hooksPath`
+  pointing at an empty directory.
+- **Test:** `tests/test_lessons.py::test_L7_fix_never_pushes_what_the_tests_wrote`.
+
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the
   Edit tool and are checked with `repr()`; `test_L5_no_control_characters_in_source` guards it.

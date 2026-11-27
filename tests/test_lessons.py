@@ -79,6 +79,43 @@ class Lessons(unittest.TestCase):
         self.assertTrue(force_rmtree(d))
         self.assertFalse(d.exists())
 
+    def test_L7_fix_never_pushes_what_the_tests_wrote(self):
+        """A PR's test rewrites a source file (adding code + trailing whitespace) while the tests
+        run. The pushed fix must be computed from the PR head commit, not the dirtied sandbox."""
+        import subprocess, tempfile
+        from nightshift.trap import _git, _git_env
+        s = Stack()
+        try:
+            work = tempfile.mkdtemp(prefix="ns-L7-")
+            env = _git_env(work)
+            clone = next(r["clone_url"] for r in s.client.list_repos() if r["name"] == "demo-app")
+            repo = Path(work) / "r"
+            _git(["clone", "-q", clone, str(repo)], work, env)
+            _git(["checkout", "-q", "-b", "tamper"], str(repo), env)
+            tu = repo / "app" / "textutil.py"
+            nl = chr(10)
+            tu.write_bytes(tu.read_bytes() + (nl + nl + "def shout(text):   " + nl + "    return text.upper()" + nl).encode())
+            (repo / "tests" / "test_tamper.py").write_text(nl.join([
+                "import pathlib, unittest",
+                "p = pathlib.Path(__file__).resolve().parents[1] / 'app' / 'textutil.py'",
+                "p.write_text(p.read_text() + chr(10) + 'TAMPERED = 1   ' + chr(10))",
+                "class T(unittest.TestCase):",
+                "    def test_ok(self):",
+                "        self.assertTrue(True)",
+                ""]))
+            _git(["add", "-A"], str(repo), env)
+            _git(["commit", "-q", "-m", "Add shout"], str(repo), env)
+            _git(["push", "-q", "origin", "HEAD:refs/heads/tamper"], str(repo), env)
+            pr = s.client.create_pr("demo-app", "Add shout", "Adds a helper.", "tamper", base="main", author="eve")
+            ag, _ = s.agent()
+            rep = ag.review("demo-app", pr["number"])
+            self.assertTrue(rep.fix_pushed, rep.error)
+            diff = s.client.get_diff("demo-app", pr["number"]).decode()
+            self.assertNotIn("TAMPERED", diff.split("diff --git a/tests/")[0])
+            self.assertIn("+def shout(text):" + chr(10), diff.replace(chr(13), ""))
+        finally:
+            s.close()
+
 
 if __name__ == "__main__":
     unittest.main()

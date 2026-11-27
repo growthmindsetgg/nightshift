@@ -583,10 +583,17 @@ class _Run:
             self.decide("fix", "skipped", "high-risk PR: left untouched for a human")
             return
         self._ensure_sandbox()
+        # LESSON L7: never trust the sandbox after the PR's tests ran in it (a test can rewrite
+        # files or git hooks). Fixes are computed and pushed from a fresh clone of the PR head.
+        try:
+            self.fix_repo = self._fresh_clone()
+        except RuntimeError as e:
+            self.decide("fix", "skipped", f"could not prepare a clean fix workspace: {e}")
+            return
         changed = {}
         for f in self.files:
             if f.path.endswith(".py") and f.status != "deleted" and not f.binary:
-                p = self.sandbox / f.path
+                p = self.fix_repo / f.path
                 try:
                     changed[f.path] = p.read_bytes().decode("utf-8")
                 except (OSError, UnicodeDecodeError):
@@ -611,24 +618,51 @@ class _Run:
         except PolicyDenied as e:
             self.decide("fix", "refused by policy", e.reason)
 
+    def _fresh_clone(self) -> Path:
+        repos = {x.get("name"): x for x in (self.forge.list_repos() or [])}
+        root = Path(tempfile.mkdtemp(prefix="nightshift-fix-", dir=self.a.cfg.work_dir))
+        self._fix_root = root
+        env = runner.scrubbed_env()
+        g = ["git", "-c", "core.autocrlf=false", "-c", "advice.detachedHead=false"]
+        res = runner.run(g + ["clone", "-q", "--no-hardlinks", repos[self.ctx.repo]["clone_url"], str(root / "repo")],
+                         timeout=60, latch=self.latch, env=env)
+        if not res.ok:
+            raise RuntimeError("clone failed")
+        repo = root / "repo"
+        head = self.meta["head_sha"]
+        res = runner.run(g + ["checkout", "-q", head], cwd=str(repo), timeout=30, latch=self.latch, env=env)
+        got = runner.run(["git", "rev-parse", "HEAD"], cwd=str(repo), timeout=10, env=env).output.strip()
+        if not res.ok or got != head:
+            raise RuntimeError(f"fresh clone is not at the reviewed head {head[:10]}")
+        return repo
+
     def _push_fix(self, branch: str, files: dict, force: bool = False):
         assert not force
+        repo = getattr(self, "fix_repo", None)
+        if repo is None:
+            raise RuntimeError("no clean fix workspace")
+        for path, (old, new) in files.items():
+            current = (repo / path).read_bytes().decode("utf-8")
+            if current != old:
+                raise RuntimeError(f"{path} changed since the fix was proven; refusing to push")
         env = runner.scrubbed_env({"GIT_AUTHOR_NAME": BOT_NAME, "GIT_AUTHOR_EMAIL": BOT_EMAIL,
                                    "GIT_COMMITTER_NAME": BOT_NAME, "GIT_COMMITTER_EMAIL": BOT_EMAIL})
-        g = ["git", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]
+        hooks = self._fix_root / "no-hooks"  # empty: no repository hook can run during commit/push
+        hooks.mkdir(exist_ok=True)
+        g = ["git", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={hooks}"]
         for path, (old, new) in files.items():
-            (self.sandbox / path).write_bytes(new.encode("utf-8"))
-        res = runner.run(g + ["add", "--"] + list(files), cwd=str(self.sandbox), timeout=30, env=env)
+            (repo / path).write_bytes(new.encode("utf-8"))
+        res = runner.run(g + ["add", "--"] + list(files), cwd=str(repo), timeout=30, env=env)
         msg = "nightshift: formatting fixes (AST-equivalent)\n\nProven unchanged by Python's parser: " + ", ".join(files)
-        res = runner.run(g + ["commit", "-q", "-m", msg], cwd=str(self.sandbox), timeout=30, env=env)
+        res = runner.run(g + ["commit", "-q", "-m", msg], cwd=str(repo), timeout=30, env=env)
         if not res.ok:
             raise RuntimeError(f"commit failed: {res.output[-200:]}")
         # plain push of HEAD to the PR branch: no --force; the bare repo also denies non-fast-forwards
-        res = runner.run(g + ["push", "-q", "origin", f"HEAD:refs/heads/{branch}"], cwd=str(self.sandbox),
+        res = runner.run(g + ["push", "-q", "origin", f"HEAD:refs/heads/{branch}"], cwd=str(repo),
                          timeout=60, latch=self.latch, env=env)
         if not res.ok:
             raise RuntimeError(f"push rejected: {res.output[-300:]}")
-        sha = runner.run(["git", "rev-parse", "HEAD"], cwd=str(self.sandbox), timeout=10, env=env).output.strip()
+        sha = runner.run(["git", "rev-parse", "HEAD"], cwd=str(repo), timeout=10, env=env).output.strip()
         return {"pushed": sha[:12], "branch": branch, "files": list(files)}
 
     # ------------------------------------------------------------------ report
@@ -720,10 +754,10 @@ class _Run:
             self.audit.emit("error", where="final_note", error=str(e)[:200])
 
     def _cleanup(self):
-        if self.sandbox:
-            from .fsutil import force_rmtree
-            if not force_rmtree(self.sandbox.parent):
-                self.audit.emit("error", where="cleanup", error="sandbox temp dir could not be deleted")
+        from .fsutil import force_rmtree
+        for root in [self.sandbox.parent if self.sandbox else None, getattr(self, "_fix_root", None)]:
+            if root and not force_rmtree(root):
+                self.audit.emit("error", where="cleanup", error="temp dir could not be deleted")
 
 
 class _BudgetStop(Exception):
