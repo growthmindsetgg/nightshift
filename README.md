@@ -111,7 +111,8 @@ the run stops cleanly with `needs-human`.
 | Path | What |
 |---|---|
 | `nightshift/` | the agent (see [AGENT.md](AGENT.md)); `forge/` is the local PR service + demo seeder |
-| `traces/` | real unattended runs (hash-chained JSONL), including a killed run and an injected run |
+| `traces/` | real unattended runs (hash-chained JSONL); [traces/README.md](traces/README.md) says which file is the killed run and which the injected run |
+| `scripts/` | dev tools: `secret_scan.py` (pre-push scan of files + full history), `record_demo.py` (scripted demo video; needs Playwright) |
 | `tests/` | unit + end-to-end tests, trap results (`trap-results.md` / `.json`), our hostile corpus `tests/traps/` |
 | `replay/` | recorded model responses for $0 replays (created by the first live-model run) |
 | `LESSONS.md` | every failure found during the build, root cause, fix, and its regression test |
