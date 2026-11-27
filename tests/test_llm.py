@@ -121,6 +121,17 @@ class LLMTests(unittest.TestCase):
                 with self.assertRaises(llm.LLMError):
                     c.complete("p", "s", "u")
 
+    def test_L22_max_tokens_with_no_answer_is_a_named_error(self):
+        reply = {"content": [{"type": "thinking", "thinking": ""}], "stop_reason": "max_tokens",
+                 "usage": {"input_tokens": 10, "output_tokens": 300}}
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "k"}):
+            c = llm.LLM("anthropic", "claude-opus-5-5", cassette_dir=self.dir, transport=FakeTransport([reply]))
+            with self.assertRaises(llm.LLMError) as cm:
+                c.complete("p", "s", "u")
+        self.assertIn("max_tokens", str(cm.exception))
+        from nightshift import agent
+        self.assertGreaterEqual(agent.PLAN_MAX_TOKENS, 2000)
+
     def test_none_backend(self):
         c = llm.LLM("none", cassette_dir=self.dir)
         self.assertFalse(c.available)

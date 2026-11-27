@@ -259,6 +259,8 @@ class LLM:
             if data.get("stop_reason") == "refusal":
                 raise LLMError("model refused the request")
             text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+            if data.get("stop_reason") == "max_tokens" and not text.strip():
+                raise LLMError("model hit max_tokens before writing an answer (thinking counts toward max_tokens)")
             u = data.get("usage", {})
             tin, tout = int(u.get("input_tokens", 0)), int(u.get("output_tokens", 0))
             return LLMResponse(text, "anthropic", self.model, tin, tout, cost(self.model, tin, tout))
@@ -276,6 +278,8 @@ class LLM:
             data = self.transport(f"{base}/chat/completions", headers, body)
             try:
                 text = data["choices"][0]["message"]["content"] or ""
+                if data["choices"][0].get("finish_reason") == "length" and not text.strip():
+                    raise LLMError("model hit max_tokens before writing an answer")
             except (KeyError, IndexError, TypeError):
                 raise LLMError(f"malformed response: {str(data)[:200]}") from None
             u = data.get("usage") or {}

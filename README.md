@@ -132,5 +132,10 @@ the run stops cleanly with `needs-human`.
   pushes need an AST-equivalence proof whether or not anything was flagged.
 - **Fixes are Python-only and formatting-only** (whitespace, tabs, final newline, unused stdlib
   imports). Anything else is a comment, never a push.
-- **Model availability during the build:** see `traces/README.md` for which backend produced each
-  committed trace.
+- **Model availability during the build:** no live model was reachable on the build machine, so the
+  committed traces are rules-only (`traces/README.md`), and the Anthropic / OpenAI-compatible /
+  Ollama backends were exercised only against stub servers in the tests (request and response shapes,
+  retries, cost, refusal and max-token handling), not against the real services. If a live call
+  misbehaves, the run degrades to the rules-only review and says so in the PR summary.
+- **Platform:** built and tested on Windows 11 with Python 3.14. Linux and Python 3.11 are expected to
+  work (stdlib only, syntax checked as 3.11, POSIX code paths for process groups) but were not run.

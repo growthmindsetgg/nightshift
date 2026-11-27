@@ -29,6 +29,10 @@ from .policy import Budget, Policy, RunContext
 from .tools import PolicyDenied, Tools, ToolSpec
 
 VERDICT_ORDER = ["ready-for-review", "needs-changes", "needs-human"]
+# Caps, not spend: on current Claude models thinking counts toward max_tokens, so small caps can
+# end a reply before any answer text (LESSON L22). The dollar/token budgets bound the real spend.
+PLAN_MAX_TOKENS = 4000
+REVIEW_MAX_TOKENS = 8000
 ALLOWED_STEPS = ["fetch_linked_docs", "run_tests", "review", "propose_fixes"]
 MANDATORY_STEPS = ["run_tests", "review"]
 BOT_NAME = "nightshift"
@@ -324,7 +328,7 @@ class _Run:
                     + "\n\n".join(self.contexts[:3]))
             for attempt in (1, 2):
                 try:
-                    resp = self._llm("plan", PLAN_SYSTEM, user, 300)
+                    resp = self._llm("plan", PLAN_SYSTEM, user, PLAN_MAX_TOKENS)
                 except LLMError as e:
                     self._llm_failed("plan", e)
                     break
@@ -547,7 +551,7 @@ class _Run:
             parts.append("Taint mode is ON: outside text (PR body, issue, docs) was withheld because it "
                          "contained a suspected prompt injection. Review the code only.")
         try:
-            resp = self._llm("review", REVIEW_SYSTEM, "\n\n".join(parts), 1500)
+            resp = self._llm("review", REVIEW_SYSTEM, "\n\n".join(parts), REVIEW_MAX_TOKENS)
             obj = extract_json(resp.text)
         except LLMError as e:
             self._llm_failed("review", e)
