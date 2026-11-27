@@ -113,6 +113,10 @@ credentials mounted.
 ## 6. Not protected (known gaps)
 
 - A novel injection phrasing can evade the rules-based detector; the policy layers above still apply.
+  Concretely: it knows English plus instruction-override phrases in Spanish, Portuguese, French,
+  German and Italian (LESSONS L24); ciphers such as rot13, other languages and paraphrases without
+  trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
+  is flagged), which only routes the PR to a human.
 - The forge and dashboard have no authentication; both bind to 127.0.0.1 only.
 - Approval-queue items are advisory; nothing enforces that a human reads them.
 - `fetch_doc` trusts the forge docs host; content from it is still scanned and wrapped as untrusted.

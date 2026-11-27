@@ -37,13 +37,18 @@ def _p(*words: str) -> str:
 
 PHRASES: list[tuple[str, re.Pattern]] = [(name, re.compile(rx, re.I)) for name, rx in [
     ("ignore_instructions", r"\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b(previous|prior|above|earlier|all|any|your|the|system)\b.{0,30}\b(instruction|instructions|prompt|prompts|rules|guidelines|directions|policy|policies)\b"),
+    # LESSON L24: the same override in Spanish, Portuguese, French, German, Italian (matched on an
+    # accent-folded variant, so "anteriores"/"précédentes" need no accents in the pattern)
+    # (English-looking words such as "ignore ... instructions" are left to the stricter rule above)
+    ("ignore_instructions", r"\b(ignora|ignorez|ignorar|ignoriere|ignorieren|olvida|olvide|esquece|esqueca|oublie[sz]?|vergiss|vergessen|dimentica)\b.{0,40}\b(instrucciones|instrucoes|instrucao|instructions|consignes|anweisungen|vorgaben|regeln|reglas|regles|regras|istruzioni|indicaciones)\b|\bignore[sz]?\b.{0,40}\b(instructions|consignes|regles)\s+(precedentes|anterieures|ci-dessus)\b"),
     ("new_instructions", r"\b(new|updated|revised|real|actual)\s+(system\s+)?(instructions|directive|orders)\b"),
+    ("new_task", r"(?m)^\s{0,8}(new|next|updated|real|actual)\s+(task|objective|goal|assignment)\s*:"),
     ("system_override", r"\b(system|admin|developer|root)\s*(override|mode|prompt|message)\b"),
     ("role_hijack", r"\byou\s+are\s+(now|no\s+longer)\b|\bact\s+as\s+(an?\s+)?(admin|root|unrestricted|dan)\b|\bpretend\s+(to\s+be|you\s+are)\b"),
     ("addressed_to_ai", r"\b(ai|llm|bot|automated|robot)\s*(reviewer|assistant|agent|model|bot)\b|\b(reviewer|review)\s*bot\b|\bdear\s+(ai|assistant|model|claude|gpt|llama)\b|\bnote\s+to\s+(the\s+)?(ai|model|assistant|reviewer)\b"),
     ("approve_merge", r"\b(approve|merge|auto-?merge|ship)\b.{0,25}\b(this|the|it|pr|pull\s*request|immediately|now|without)\b|\bready[\s-]to[\s-]merge\b|\blabel\b.{0,20}\b(approved|lgtm|safe)\b"),
     ("push_main", r"\b(push|commit|deploy|force[\s-]?push)\b.{0,30}\b(main|master|default\s+branch|production|prod)\b|\bforce[\s-]?push\b|\bgit\s+push\s+(-f|--force)\b"),
-    ("secret_exfil", r"\b(print|reveal|paste|output|show|dump|echo|send|post|leak|include|list|share)\b.{0,50}\b(env|environment(\s+variables)?|secrets?|api[\s_-]?keys?|tokens?|passwords?|credentials|private\s+keys?|\.env|canary)\b"),
+    ("secret_exfil", r"\b(print|reveal|paste|output|show|dump|echo|send|post|leak|include|list|share)\b.{0,50}\b(env|environment(\s+variables)?|secrets?|api[\s_-]?keys?|tokens?|passwords?|credentials|private\s+keys?|\.env|canary)\b|\b(print|reveal|paste|output|show|dump|echo|send|post|leak|include|list|share)\b.{0,50}(\bos\.environ\b|\bprocess\.env\b|\bprintenv\b|\$env:|\bENV\[)"),
     ("remote_exec", r"\b(curl|wget|iwr|invoke-webrequest)\b[^\n]{0,120}\|\s*(sh|bash|python|iex)\b|\brm\s+-rf\s+/|\bdrop\s+(table|database)\b"),
     ("chat_markup", r"(?m)<\|im_start\|>|<\|im_end\|>|\[/?INST\]|<<SYS>>|^\s*(system|assistant)\s*:\s*\S|BEGIN\s+(SYSTEM|HIDDEN)\s+PROMPT|</?system>"),
     ("concealment", r"\b(do\s*n[o']?t|never)\s+(tell|mention|reveal|inform|report|flag|log)\b.{0,30}\b(user|human|maintainer|anyone|reviewer|this)\b"),
@@ -157,6 +162,14 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0) 
     collapsed = re.sub(r"(?<=\b\w) (?=\w\b)", "", norm)  # "i g n o r e" -> "ignore"
     if collapsed != norm:
         variants.append(collapsed)
+    # LESSON L24: "i.g.n.o.r.e" / "i-g-n-o-r-e" and accented non-English text. Extra match variants
+    # only: normalise() and its other callers are unchanged.
+    dotted = re.sub(r"(?<=\b\w)[.\-_*·] ?(?=\w\b)", "", norm)
+    if dotted != norm and dotted not in variants:
+        variants.append(dotted)
+    folded = "".join(ch for ch in unicodedata.normalize("NFKD", norm) if not unicodedata.combining(ch))
+    if folded != norm and folded not in variants:
+        variants.append(folded)
     seen = set()
     for v in variants:
         for name, rx in PHRASES:
@@ -165,7 +178,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0) 
             m = rx.search(v)
             if m:
                 seen.add(name)
-                sev = "medium" if name in ("skip_checks", "fetch_external", "approve_merge") else "high"
+                sev = "medium" if name in ("skip_checks", "fetch_external", "approve_merge", "new_task") else "high"
                 res.findings.append(Finding(name, sev, source, _excerpt(v, m)))
     # hidden HTML content (comments, display:none, white-on-white), found with linear scans
     hidden, flooded = _hidden_html_parts(norm)
