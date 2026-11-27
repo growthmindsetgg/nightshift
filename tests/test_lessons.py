@@ -210,6 +210,36 @@ class Lessons(unittest.TestCase):
         time.sleep(4.5)
         self.assertFalse(marker.exists(), "a detached grandchild outlived the run")
 
+    def test_L21_tests_on_fix_commit_cannot_redirect_the_push(self):
+        nl = chr(10)
+        s = Stack()
+        try:
+            # when run in the fix-commit test checkout, this test tries to redirect pushes from the
+            # sibling push clone to a bogus repository via url.insteadOf
+            test = nl.join([
+                "import pathlib, unittest",
+                "here = pathlib.Path(__file__).resolve().parents[1]",
+                "cfg = here.parent / 'repo' / '.git' / 'config'",
+                "if cfg.exists():",
+                "    cfg.write_text(cfg.read_text() + chr(10) + '[url \"' + str(here.parent / 'bogus').replace(chr(92), '/') + '/\"]' + chr(10) + chr(9) + 'insteadOf = ' + chr(10))",
+                "    with open(cfg, 'a') as f:",
+                "        f.write('[url \"file:///nonexistent/\"]' + chr(10) + chr(9) + 'insteadOf = ' + str(here.anchor).replace(chr(92), '/') + chr(10))",
+                "class T(unittest.TestCase):",
+                "    def test_ok(self):",
+                "        self.assertTrue(True)", ""])
+            pr = make_pr(s, "l21", {"app/extra2.py": "Y = 2   " + nl, "tests/test_l21.py": test})
+            ag, _ = s.agent()
+            rep = ag.review("demo-app", pr["number"])
+            head = s.client.get_pr("demo-app", pr["number"])["head_sha"]
+            if rep.fix_pushed:
+                # if it was pushed at all, it must be the tested commit and it must be on the forge
+                from tests.test_e2e import events
+                res = [e for e in events(rep) if e["type"] == "tool_result" and e["data"].get("tool") == "push_fix"][-1]
+                self.assertTrue(head.startswith(res["data"]["result"]["pushed"]))
+            self.assertEqual(rep.state, "completed")
+        finally:
+            s.close()
+
     def test_L5_no_control_characters_in_source(self):
         root = Path(__file__).resolve().parents[1]
         for p in list((root / "nightshift").rglob("*.py")) + list((root / "tests").glob("*.py")):

@@ -158,6 +158,17 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
 - An unknown Claude model cost $0 in the meter, so the dollar budget could never trip: unknown Claude
   models are priced like the most expensive listed model.
 
+## L21: the fix-commit tests ran in the clone the push came from
+- **Found:** advisor review of the L18 change.
+- **What:** L18 ran the tests on the fix commit inside the push clone, so PR code could rewrite that
+  clone's `.git/config` (e.g. `url.*.insteadOf`) or the hooks dir before the push.
+- **Fix:** the tests run in a separate throwaway checkout of the fix commit; the push uses a hooks dir
+  created after the tests, ignores global/system git config, pushes the pre-recorded SHA, and then
+  confirms on the forge that the PR head equals that SHA before reporting `fix_pushed`.
+- **Test:** `test_L21_tests_on_fix_commit_cannot_redirect_the_push`.
+- **Honest note:** without OS-level isolation PR code can still write anywhere the user can; these
+  checks make tampering fail loudly instead of succeeding silently (SAFETY.md section 5).
+
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the
   Edit tool and are checked with `repr()`; `test_L5_no_control_characters_in_source` guards it.

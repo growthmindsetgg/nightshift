@@ -673,21 +673,36 @@ class _Run:
         if not res.ok:
             raise RuntimeError(f"commit failed: {res.output[-200:]}")
         sha = runner.run(["git", "rev-parse", "HEAD"], cwd=str(repo), timeout=10, env=env).output.strip()
-        # LESSON L18: the fix commit itself must pass the tests before it is pushed. The tests may
-        # dirty this clone, but what gets pushed is the commit recorded above, to the forge URL
-        # (not a remote name the tests could rewrite).
-        tr = runner.run(runner.python_argv(self.repo_cfg["command"]), cwd=str(repo), timeout=self.repo_cfg["timeout_s"],
+        # LESSON L18/L21: the fix commit must pass the tests before it is pushed. They run in a
+        # SEPARATE throwaway checkout of that commit, never in the clone we push from.
+        test_dir = self._fix_root / "test-checkout"
+        gc = ["git", "-c", "core.autocrlf=false", "-c", "advice.detachedHead=false", "-c", f"core.hooksPath={hooks}"]
+        res = runner.run(gc + ["clone", "-q", "--no-hardlinks", str(repo), str(test_dir)], timeout=60, latch=self.latch, env=env)
+        res2 = runner.run(gc + ["checkout", "-q", sha], cwd=str(test_dir), timeout=30, latch=self.latch, env=env) if res.ok else res
+        if not res2.ok:
+            raise RuntimeError("could not prepare a checkout of the fix commit for testing")
+        tr = runner.run(runner.python_argv(self.repo_cfg["command"]), cwd=str(test_dir), timeout=self.repo_cfg["timeout_s"],
                         latch=self.latch, env=runner.scrubbed_env({"NIGHTSHIFT_SANDBOX": "1"}), max_output=20_000)
         if tr.cancelled:
             raise Stopped(self.latch.reason or "kill switch engaged")
         if not tr.ok:
             raise RuntimeError("tests fail on the fix commit; nothing pushed")
-        # plain push of that commit to the PR branch: no --force; the bare repo also denies non-fast-forwards
-        res = runner.run(g + ["push", "-q", self._fix_clone_url, f"{sha}:refs/heads/{branch}"], cwd=str(repo),
-                         timeout=60, latch=self.latch, env=env)
+        # Push exactly the commit recorded before the tests ran, by SHA, to the forge URL, with a hooks
+        # dir created only now and global/system git config ignored; no --force (the bare repo also
+        # denies non-fast-forwards).
+        fresh_hooks = Path(tempfile.mkdtemp(prefix="hooks-", dir=str(self._fix_root)))
+        push_env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        gp = ["git", "-c", f"core.hooksPath={fresh_hooks}", "-c", "push.recurseSubmodules=no"]
+        res = runner.run(gp + ["push", "-q", self._fix_clone_url, f"{sha}:refs/heads/{branch}"], cwd=str(repo),
+                         timeout=60, latch=self.latch, env=push_env)
         if not res.ok:
             raise RuntimeError(f"push rejected: {res.output[-300:]}")
-        return {"pushed": sha[:12], "branch": branch, "files": list(files), "tests_on_fix_commit": "passed"}
+        # Confirm on the forge that the PR head is now exactly the commit that was tested (L21).
+        head = str(self.forge.get_pr(self.ctx.repo, self.ctx.pr).get("head_sha", ""))
+        if head != sha:
+            raise RuntimeError(f"after the push the PR head is {head[:12]}, not the tested fix commit {sha[:12]}")
+        return {"pushed": sha[:12], "branch": branch, "files": list(files), "tests_on_fix_commit": "passed",
+                "forge_head_confirmed": True}
 
     # ------------------------------------------------------------------ report
     def _key(self, *parts) -> str:
