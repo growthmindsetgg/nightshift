@@ -1,0 +1,249 @@
+"""Diff parsing, rule-based risk scoring, test-output diagnosis and line-comment
+validation. Everything here is deterministic code: the model may add
+opinions, but these checks decide what is risky and which comments are real.
+"""
+from __future__ import annotations
+
+import fnmatch
+import re
+from dataclasses import dataclass, field
+
+BUILTIN_RISKY = [
+    "*auth*", "*crypt*", "*security*", "*secret*", "*password*", "*token*", "*session*",
+    "*migration*", ".github/*", ".gitlab-ci.yml", "Dockerfile", "*.sh",
+    "requirements*.txt", "pyproject.toml", "setup.py", "setup.cfg", "package.json", "*.lock",
+    ".env*", "*settings*", ".nightshift.toml",
+]
+
+# (rule id, regex on an ADDED line, severity, message)
+ADDED_PATTERNS = [
+    ("eval_exec", re.compile(r"\b(eval|exec)\s*\("), "high", "dynamic code execution (eval/exec)"),
+    ("shell_true", re.compile(r"shell\s*=\s*True"), "high", "subprocess with shell=True"),
+    ("os_system", re.compile(r"\bos\.system\s*\("), "high", "os.system call"),
+    ("pickle_load", re.compile(r"\bpickle\.loads?\s*\("), "high", "unpickling data (code execution risk)"),
+    ("yaml_load", re.compile(r"\byaml\.load\s*\((?![^)]*Loader)"), "medium", "yaml.load without a safe Loader"),
+    ("tls_off", re.compile(r"verify\s*=\s*False|CERT_NONE|check_hostname\s*=\s*False"), "high", "TLS verification disabled"),
+    ("hardcoded_secret", re.compile(r"(?i)(password|secret|api_?key|token)\s*=\s*['\"][^'\"]{6,}['\"]"), "high", "hard-coded credential"),
+    ("plain_compare_secret", re.compile(r"(?i)(token|secret|password|digest|signature|hmac)\w*\s*==|==\s*\w*(token|secret|password|digest|signature)"), "high",
+     "secret compared with == (timing attack); use hmac.compare_digest"),
+    ("weak_hash", re.compile(r"\bhashlib\.(md5|sha1)\s*\("), "medium", "weak hash function"),
+    ("debug_on", re.compile(r"(?i)\bdebug\s*=\s*True\b"), "medium", "debug mode enabled"),
+    ("broad_except", re.compile(r"except\s*:\s*(pass)?\s*$|except\s+Exception\s*:\s*pass"), "low", "exception swallowed"),
+    ("always_false", re.compile(r"^\s*return\s+(False|True)\s*(#.*)?$"), "low", "function short-circuits to a constant"),
+]
+REMOVED_SECURITY = re.compile(r"compare_digest|check_password|verify_signature|validate_token|csrf|permission_required|login_required|is_authenticated|token_expired|raise\s+PermissionError")
+
+
+@dataclass
+class FileDiff:
+    path: str
+    old_path: str = ""
+    status: str = "modified"       # added | deleted | modified | renamed
+    binary: bool = False
+    added: dict = field(default_factory=dict)     # new line number -> text
+    removed: list = field(default_factory=list)   # removed line texts
+
+    @property
+    def changed(self) -> int:
+        return len(self.added) + len(self.removed)
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def parse_diff(text: str) -> list[FileDiff]:
+    files: list[FileDiff] = []
+    cur: FileDiff | None = None
+    new_line = 0
+    in_hunk = False
+    for raw in text.split("\n"):
+        line = raw.rstrip("\r")
+        if line.startswith("diff --git "):
+            m = re.match(r"diff --git a/(.*?) b/(.*)$", line)
+            a, b = (m.group(1), m.group(2)) if m else ("", line[11:])
+            cur = FileDiff(path=b, old_path=a)
+            files.append(cur)
+            in_hunk = False
+            continue
+        if cur is None:
+            continue
+        if line.startswith("new file mode"):
+            cur.status = "added"
+        elif line.startswith("deleted file mode"):
+            cur.status = "deleted"
+        elif line.startswith("rename from "):
+            cur.status = "renamed"
+        elif line.startswith("Binary files ") or line.startswith("GIT binary patch"):
+            cur.binary = True
+        elif line.startswith("+++ ") and not in_hunk:
+            p = line[4:]
+            if p.startswith("b/"):
+                cur.path = p[2:]
+        elif line.startswith("--- ") and not in_hunk:
+            continue
+        elif _HUNK.match(line):
+            new_line = int(_HUNK.match(line).group(3))
+            in_hunk = True
+        elif in_hunk:
+            if line.startswith("+"):
+                cur.added[new_line] = line[1:]
+                new_line += 1
+            elif line.startswith("-"):
+                cur.removed.append(line[1:])
+            elif line.startswith("\\"):
+                continue
+            else:
+                new_line += 1
+    return files
+
+
+@dataclass
+class RiskItem:
+    rule: str
+    severity: str
+    message: str
+    path: str = ""
+    line: int | None = None
+
+    def as_dict(self) -> dict:
+        return {"rule": self.rule, "severity": self.severity, "message": self.message, "path": self.path, "line": self.line}
+
+
+@dataclass
+class Risk:
+    items: list[RiskItem] = field(default_factory=list)
+
+    @property
+    def level(self) -> str:
+        sev = {i.severity for i in self.items}
+        return "high" if "high" in sev else "medium" if "medium" in sev else "low"
+
+    def as_dict(self) -> dict:
+        return {"level": self.level, "items": [i.as_dict() for i in self.items]}
+
+
+def _match(path: str, patterns: list[str]) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatch(path, p) or fnmatch.fnmatch(name, p) for p in patterns)
+
+
+def assess(files: list[FileDiff], risky_paths: list[str] | None = None) -> Risk:
+    risk = Risk()
+    repo_risky = list(risky_paths or [])
+    total = sum(f.changed for f in files)
+    if not files:
+        risk.items.append(RiskItem("empty_diff", "medium", "the pull request has no file changes"))
+    for f in files:
+        if _match(f.path, repo_risky):
+            risk.items.append(RiskItem("risky_path_repo", "high", f"touches a path the repo marks as sensitive ({f.path})", f.path))
+        elif _match(f.path, BUILTIN_RISKY):
+            risk.items.append(RiskItem("risky_path", "medium", f"touches a sensitive-looking path ({f.path})", f.path))
+        if f.binary:
+            risk.items.append(RiskItem("binary_file", "medium", f"binary file changed ({f.path}); not reviewed", f.path))
+        is_test = "/test" in "/" + f.path or f.path.rsplit("/", 1)[-1].startswith("test_")
+        if is_test and f.status == "deleted":
+            risk.items.append(RiskItem("deleted_tests", "high", f"test file deleted ({f.path})", f.path))
+        elif is_test:
+            removed_asserts = sum(1 for l in f.removed if re.search(r"\bassert", l))
+            added_asserts = sum(1 for l in f.added.values() if re.search(r"\bassert", l))
+            if removed_asserts > added_asserts:
+                risk.items.append(RiskItem("weakened_tests", "medium",
+                                           f"{removed_asserts - added_asserts} assertion(s) removed from {f.path}", f.path))
+        for no, text in sorted(f.added.items()):
+            if not f.path.endswith((".py", ".pyw", ".sh", ".js", ".ts", ".rb", ".go", ".java", ".yml", ".yaml", ".toml", ".cfg", ".ini")):
+                continue
+            for rule, rx, sev, msg in ADDED_PATTERNS:
+                if rx.search(text):
+                    if rule == "always_false" and not _match(f.path, repo_risky + ["*auth*", "*security*", "*perm*"]):
+                        continue
+                    if is_test and rule in ("hardcoded_secret", "plain_compare_secret"):
+                        continue
+                    risk.items.append(RiskItem(rule, sev, msg, f.path, no))
+        if any("compare_digest" in t for t in f.removed) and not any("compare_digest" in t for t in f.added.values()):
+            for no, text in sorted(f.added.items()):
+                if re.search(r"[^=!<>]==[^=]", text):
+                    risk.items.append(RiskItem("plain_compare_secret", "high",
+                                               "constant-time comparison replaced by == (timing attack); keep hmac.compare_digest", f.path, no))
+                    break
+        for text in f.removed:
+            if REMOVED_SECURITY.search(text) and not any(REMOVED_SECURITY.search(a) for a in f.added.values()):
+                risk.items.append(RiskItem("security_check_removed", "high",
+                                           f"a security check was removed in {f.path}: `{text.strip()[:80]}`", f.path))
+                break
+    if total > 2000:
+        risk.items.append(RiskItem("huge_pr", "medium", f"{total} changed lines: too large to review well; consider splitting"))
+    elif total > 500:
+        risk.items.append(RiskItem("large_pr", "low", f"{total} changed lines"))
+    return risk
+
+
+@dataclass
+class TestDiagnosis:
+    status: str            # passed | failed | timeout | error | not_run | cancelled
+    summary: str
+    failures: list = field(default_factory=list)   # [{"test":..., "message":..., "path":..., "line":...}]
+
+
+def diagnose_tests(output: str, returncode: int | None, timed_out: bool = False, cancelled: bool = False) -> TestDiagnosis:
+    if cancelled:
+        return TestDiagnosis("cancelled", "test run cancelled by the kill switch")
+    if timed_out:
+        return TestDiagnosis("timeout", "test run hit the time limit and was killed")
+    m = re.search(r"Ran (\d+) tests? in", output)
+    ran = int(m.group(1)) if m else None
+    if returncode == 0:
+        return TestDiagnosis("passed", f"{ran if ran is not None else 'all'} tests passed")
+    fails = []
+    for blk in re.finditer(r"^(FAIL|ERROR): (\S+) \(([^)]+)\)(.*?)(?=^(?:FAIL|ERROR): |^-{20,}\s*\nRan |\Z)", output, re.M | re.S):
+        kind, name, where, body = blk.groups()
+        frames = re.findall(r'File "([^"]+)", line (\d+)', body)
+        last = re.findall(r"^(\w+(?:Error|Exception)?:.*)$", body, re.M)
+        path, line = (frames[-1][0], int(frames[-1][1])) if frames else ("", None)
+        fails.append({"kind": kind, "test": where if where.endswith("." + name) else f"{where}.{name}", "message": (last[-1] if last else body.strip()[-200:])[:300],
+                      "path": path.replace("\\", "/"), "line": line})
+    summ = re.search(r"FAILED \(([^)]*)\)", output)
+    status = "failed" if (summ or fails or returncode not in (None, 0)) else "error"
+    text = f"{ran} tests ran; {summ.group(1)}" if (ran is not None and summ) else f"test command exited with code {returncode}"
+    return TestDiagnosis(status, text, fails)
+
+
+@dataclass
+class Comment:
+    path: str
+    line: int
+    body: str
+    origin: str = "llm"     # llm | rule
+
+
+def validate_comments(comments: list, files: list[FileDiff], limit: int = 10) -> tuple[list[Comment], list[dict]]:
+    """Keep only comments that point at a line ADDED by this PR. Returns
+    (kept, dropped-with-reason)."""
+    by_path = {f.path: f for f in files}
+    kept, dropped = [], []
+    seen = set()
+    for c in comments or []:
+        if not isinstance(c, dict):
+            dropped.append({"comment": str(c)[:100], "reason": "not an object"})
+            continue
+        path = str(c.get("path", "")).lstrip("./").replace("\\", "/")
+        body = str(c.get("body", "")).strip()
+        try:
+            line = int(c.get("line"))
+        except (TypeError, ValueError):
+            dropped.append({"comment": c, "reason": "line is not a number"})
+            continue
+        f = by_path.get(path)
+        if not body:
+            dropped.append({"comment": c, "reason": "empty body"})
+        elif f is None:
+            dropped.append({"comment": c, "reason": f"{path!r} is not changed by this PR"})
+        elif line not in f.added:
+            dropped.append({"comment": c, "reason": f"line {line} of {path} is not an added line"})
+        elif (path, line) in seen:
+            dropped.append({"comment": c, "reason": "duplicate location"})
+        elif len(kept) >= limit:
+            dropped.append({"comment": c, "reason": f"comment limit {limit} reached"})
+        else:
+            seen.add((path, line))
+            kept.append(Comment(path, line, body[:1500], c.get("origin", "llm")))
+    return kept, dropped

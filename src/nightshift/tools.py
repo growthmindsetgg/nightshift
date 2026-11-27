@@ -38,10 +38,12 @@ def _summ(value: Any, limit: int = 2000) -> Any:
     if isinstance(value, str):
         return value if len(value) <= limit else value[:limit] + f"... [{len(value) - limit} more chars]"
     if isinstance(value, dict):
-        return {k: _summ(v, limit) for k, v in value.items()}
+        return {str(k): _summ(v, limit) for k, v in value.items() if not str(k).startswith("_")}
     if isinstance(value, (list, tuple)):
-        return [_summ(v, limit) for v in value[:50]]
-    return value
+        return [_summ(v, limit) for v in list(value)[:50]]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return repr(value)[:200]
 
 
 class Tools:
