@@ -270,7 +270,7 @@ def _traces(a) -> list[Path]:
     # default: the committed example runs plus this machine's own runs
     out = []
     for d in [Path("traces"), Path(a.traces)]:
-        out += sorted(p for p in d.glob("*.jsonl") if p not in out)
+        out += sorted(p for p in d.rglob("*.jsonl") if p not in out)
     return out
 
 
