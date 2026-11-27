@@ -53,8 +53,14 @@ def event_hash(event: dict) -> str:
 class Redactor:
     """Replaces known secret values and secret-looking strings with a marker."""
 
-    def __init__(self, extra_values: Iterable[str] = ()):
+    def __init__(self, extra_values: Iterable[str] = (), scrub_home: bool = True):
         self.values = sorted({v for v in extra_values if v and len(v) >= 6}, key=len, reverse=True)
+        # Local home-directory paths (they contain the operator's user name) become "~".
+        self.home = []
+        if scrub_home:
+            h = str(Path.home())
+            if len(h) > 3:
+                self.home = sorted({h, h.replace("\\", "/")}, key=len, reverse=True)
 
     @classmethod
     def from_env(cls, env: dict | None = None, extra: Iterable[str] = ()) -> "Redactor":
@@ -69,6 +75,9 @@ class Redactor:
                 s = s.replace(v, "[REDACTED]")
         for p in _SECRET_PATTERNS:
             s = p.sub("[REDACTED]", s)
+        for h in self.home:
+            if h in s:
+                s = s.replace(h, "~")
         return s
 
     def __call__(self, obj: Any) -> Any:

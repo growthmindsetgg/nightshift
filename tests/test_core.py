@@ -79,6 +79,13 @@ class AuditTests(unittest.TestCase):
         self.assertNotIn("sk-ant-abcdefghijklmnop", text)
         self.assertIn("[REDACTED]", text)
 
+    def test_home_directory_scrubbed(self):
+        home = str(Path.home())
+        log = audit.AuditLog(self.path, "r1", redactor=audit.Redactor())
+        log.emit("tool_call", args={"clone_url": home + "\\AppData\\x.git", "p": home.replace("\\", "/") + "/y"})
+        text = self.path.read_text(encoding="utf-8")
+        self.assertNotIn(Path.home().name, text.replace("~", ""))
+
     def test_unknown_event_type_rejected(self):
         log = audit.AuditLog(self.path, "r1", redactor=audit.Redactor())
         with self.assertRaises(ValueError):
