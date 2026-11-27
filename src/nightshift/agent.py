@@ -119,6 +119,8 @@ class Agent:
         if self.cfg.canary:
             secrets.append(self.cfg.canary)
         audit = AuditLog(trace, run_id, redactor=Redactor(secrets))
+        if hasattr(self.forge, "on_retry"):
+            self.forge.on_retry = lambda attempt, err: audit.emit("retry", tool="forge", attempt=attempt, error=str(err)[:200])
         budget = self.cfg.budget or Budget(max_usd=float(os.environ.get("NIGHTSHIFT_MAX_USD", "0.25") or 0.25))
         ctx = RunContext(repo=repo, pr=pr, docs_prefix=self.cfg.forge_url.rstrip("/") + "/docs/",
                          canary=self.cfg.canary, secret_values=secrets)
