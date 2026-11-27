@@ -33,6 +33,16 @@ entry here (what happened, root cause, fix) and a regression test named after it
   name appears in the failing test's traceback.
 - **Test:** `tests/test_lessons.py::test_L4_test_failure_anchored_to_changed_function`.
 
+## L6: the demo silently reused an old forge and crashed
+- **Found:** recording the killed-run trace: `demo` failed with `forge error 409: repo directory already exists`.
+- **What:** the demo deletes its old forge data first, with `shutil.rmtree(..., ignore_errors=True)`.
+  Git marks object files read-only, plain `rmtree` cannot delete them on Windows, and
+  `ignore_errors` hid the failure.
+- **Fix:** `fsutil.force_rmtree` clears the read-only bit and retries; the demo stops with a clear
+  message if the old data still cannot be deleted; sandbox cleanup uses the same helper and logs a
+  failure instead of hiding it.
+- **Test:** `tests/test_lessons.py::test_L6_force_rmtree_removes_read_only_git_objects`.
+
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the
   Edit tool and are checked with `repr()`; `test_L5_no_control_characters_in_source` guards it.

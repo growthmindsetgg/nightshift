@@ -177,7 +177,10 @@ def cmd_demo(a):
     if stop_file().exists():
         print(f"kill switch is engaged ({stop_file()}); run `python -m nightshift resume` first", file=sys.stderr)
         return 3
-    shutil.rmtree(home() / "forge", ignore_errors=True)  # the demo always starts from a freshly seeded forge
+    from .fsutil import force_rmtree
+    if not force_rmtree(home() / "forge"):  # the demo always starts from a freshly seeded forge
+        print(f"cannot delete the old demo forge at {home() / 'forge'}; is another Nightshift running?", file=sys.stderr)
+        return 3
     fsrv, client, lst, dash, _ = start_stack(a, open_prs=False)
     print(f"model: {LLM(a.llm).describe()} | forge {fsrv.base_url} | dashboard {dash.base_url if dash else 'n/a'}")
     _install_sigint(lambda: lst.current)

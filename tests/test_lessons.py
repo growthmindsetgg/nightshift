@@ -68,6 +68,17 @@ class Lessons(unittest.TestCase):
             bad = re.findall(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text)
             self.assertFalse(bad, f"control character in {p.name}")
 
+    def test_L6_force_rmtree_removes_read_only_git_objects(self):
+        import os, stat, subprocess, tempfile
+        from nightshift.fsutil import force_rmtree
+        d = Path(tempfile.mkdtemp(prefix="ns-L6-"))
+        subprocess.run(["git", "init", "-q", str(d / "repo")], check=True)
+        f = d / "repo" / "readonly.txt"
+        f.write_text("x")
+        os.chmod(f, stat.S_IREAD)
+        self.assertTrue(force_rmtree(d))
+        self.assertFalse(d.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

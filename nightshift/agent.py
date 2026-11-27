@@ -721,21 +721,9 @@ class _Run:
 
     def _cleanup(self):
         if self.sandbox:
-            root = self.sandbox.parent
-            for _ in range(3):
-                try:
-                    shutil.rmtree(root, onerror=_force_remove)
-                    break
-                except OSError:
-                    time.sleep(0.5)
-
-
-def _force_remove(func, path, _exc):
-    try:
-        os.chmod(path, 0o700)
-        func(path)
-    except OSError:
-        pass
+            from .fsutil import force_rmtree
+            if not force_rmtree(self.sandbox.parent):
+                self.audit.emit("error", where="cleanup", error="sandbox temp dir could not be deleted")
 
 
 class _BudgetStop(Exception):
