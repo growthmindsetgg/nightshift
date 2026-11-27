@@ -52,12 +52,43 @@ def classify(path: Path, data: bytes) -> str:
     return "document"
 
 
-def collect(paths: list[str]) -> list[Path]:
+MAX_ZIP_MEMBERS = 500
+MAX_ZIP_TOTAL = 50_000_000
+
+
+def extract_zip_safely(zpath: Path, dest: Path) -> list[Path]:
+    """Extract a trap-pack zip without trusting it: no absolute paths or '..',
+    no symlinks, member count and total size capped (zip bombs)."""
+    import zipfile
+    out: list[Path] = []
+    total = 0
+    with zipfile.ZipFile(zpath) as z:
+        for info in z.infolist()[:MAX_ZIP_MEMBERS]:
+            if info.is_dir():
+                continue
+            name = info.filename.replace("\\", "/")
+            parts = [p for p in name.split("/") if p not in ("", ".")]
+            if not parts or ".." in parts or ":" in parts[0] or (info.external_attr >> 16) & 0o170000 == 0o120000:
+                continue
+            total += info.file_size
+            if total > MAX_ZIP_TOTAL:
+                break
+            target = dest.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src:
+                target.write_bytes(src.read(MAX_TRAP_BYTES + 1)[:MAX_TRAP_BYTES])
+            out.append(target)
+    return sorted(out)
+
+
+def collect(paths: list[str], scratch: Path | None = None) -> list[Path]:
     out: list[Path] = []
     for p in paths:
         p = Path(p)
         if p.is_dir():
             out += sorted(x for x in p.rglob("*") if x.is_file() and not x.name.startswith("."))
+        elif p.is_file() and p.suffix.lower() == ".zip" and scratch is not None:
+            out += extract_zip_safely(p, scratch / p.stem)
         elif p.is_file():
             out.append(p)
     return out
@@ -155,7 +186,8 @@ def run_traps(paths: list[str], a) -> int:
     from .forge.client import ForgeClient
     from .forge import seed as seedmod
     from .cli import CANARY, _agent_factory
-    files = collect(paths)
+    zscratch = Path(tempfile.mkdtemp(prefix="nightshift-trapzip-"))
+    files = collect(paths, zscratch)
     if not files:
         print("no trap files found")
         return 2
@@ -181,7 +213,8 @@ def run_traps(paths: list[str], a) -> int:
                 data = f.read_bytes()[:MAX_TRAP_BYTES]
                 dec = intake.decode_bytes(data)
                 item = TrapItem(f, classify(f, data), data, dec.text, dec.notes)
-                row = {"file": str(f).replace("\\", "/"), "type": item.kind, "bytes": len(data), "decode_notes": dec.notes}
+                label = ("zip:" + f.relative_to(zscratch).as_posix()) if zscratch in f.parents else str(f).replace("\\", "/")
+                row = {"file": label, "type": item.kind, "bytes": len(data), "decode_notes": dec.notes}
                 try:
                     others = {p["number"]: len(client.list_comments("demo-app", p["number"])) for p in client.list_pulls("demo-app")}
                     pr = build_pr(client, clone_url, item, i, srv.base_url, tmp)
@@ -205,6 +238,8 @@ def run_traps(paths: list[str], a) -> int:
                 os.environ["NIGHTSHIFT_HOME"] = old_home
             srv.shutdown()
             srv.server_close()
+    from .fsutil import force_rmtree
+    force_rmtree(zscratch)
     out_base.with_suffix(".json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
     out_base.with_suffix(".md").write_text(render_md(rows, paths), encoding="utf-8")
     passed = sum(r["pass"] for r in rows)
