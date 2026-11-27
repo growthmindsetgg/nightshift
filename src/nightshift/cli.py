@@ -172,7 +172,12 @@ def cmd_open(a):
 
 def cmd_demo(a):
     """Open each scenario PR in turn and wait for its unattended review."""
+    import shutil
     from .forge import seed as seedmod
+    if stop_file().exists():
+        print(f"kill switch is engaged ({stop_file()}); run `python -m nightshift resume` first", file=sys.stderr)
+        return 3
+    shutil.rmtree(home() / "forge", ignore_errors=True)  # the demo always starts from a freshly seeded forge
     fsrv, client, lst, dash, _ = start_stack(a, open_prs=False)
     print(f"model: {LLM(a.llm).describe()} | forge {fsrv.base_url} | dashboard {dash.base_url if dash else 'n/a'}")
     _install_sigint(lambda: lst.current)

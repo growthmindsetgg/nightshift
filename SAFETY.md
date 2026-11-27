@@ -1,0 +1,104 @@
+# SAFETY.md
+
+What is enforced **in code** (not in a prompt), where, and how it is tested. Paths are relative to
+`nightshift/`.
+
+## 1. Guardrails: destructive actions do not exist; risky ones are checked
+
+**Irreversible actions are absent.** There is no tool to merge, close a PR, delete a branch,
+force-push or push to the default branch. The only write that changes code is `push_fix`.
+
+**Policy engine** (`policy.py::Policy.check`, called by `tools.py::Tools.call` before every tool
+call; the verdict is written to the audit log as a `policy` event):
+
+| Rule id | Denies | Test |
+|---|---|---|
+| `unknown_tool` | any tool name that is not registered | `test_policy.py::test_unknown_tool` |
+| `out_of_scope` | any call naming another repo or PR | `test_out_of_scope_pr`, `test_out_of_scope_repo` |
+| `url_allowlist` | fetches outside the forge `/docs/` prefix (incl. `..`, `%2e`, `user@host`, scheme/port tricks) | `test_url_allowlist` |
+| `taint_mode` | `push_fix`, `fetch_doc`, `run_fixer` while an injection is suspected | `test_taint_mode_blocks_push_fetch_fixer`, e2e `test_4_injection_taint` |
+| `outbound_filter` | comments/labels/status containing the canary, an env secret value, an API-key pattern, or a non-allowlisted URL (markdown-image exfiltration) | `test_outbound_*`, e2e `test_model_cannot_loosen_or_leak` |
+| `push_branch` | push to anything but the PR head branch; never the base/default branch | `test_push_wrong_branch` |
+| `push_force` | force push | `test_push_force` |
+| `push_not_python` / `push_not_equivalent` | any file the parser cannot prove unchanged (AST compared without line numbers; only unused stdlib imports may disappear) | `test_push_not_equivalent`, `test_push_non_python` |
+| `push_too_big` | more than 200 changed lines | `test_push_too_big` |
+| `budget` / `per_tool_limit` | calls after a budget is exhausted; more than N comments / 1 push / 5 fetches / 2 test runs per run | `test_budget`, `test_per_tool_limit` |
+
+Defence in depth on pushes: the agent pushes `HEAD:refs/heads/<pr-branch>` without `--force`, and
+the forge's bare repos are configured with `receive.denyNonFastForwards` and `receive.denyDeletes`
+(`forge/server.py`, tested in `test_forge.py`).
+
+**The model cannot loosen anything.** It can only name steps from a fixed list (validated, mandatory
+steps re-added), its line comments are dropped unless they hit an added line
+(`review.py::validate_comments`), its verdict is applied only if stricter than the code floor
+(`agent.py::stricter`), and everything it writes passes the outbound filter.
+
+**Untrusted input handling** (`intake.py`): PR text, issues, attachments, linked pages and added
+diff lines are wrapped as data (`<untrusted>` tags the content cannot close) and scanned. The
+detector normalises NFKC, removes zero-width and bidi characters, folds homoglyphs, undoes
+leetspeak and spaced letters, decodes base64 and hidden HTML (comments, `display:none`, white text)
+and re-scans, and flags exfiltration-shaped URLs. One high-severity hit or two medium ones put the
+run into **taint mode**: the run continues (autonomy) with reduced powers: no pushes, no fetches, no
+fixer, a fixed-template security notice instead of the model summary, outside text withheld from
+the model review, labels `security-review` + `needs-human`.
+
+**Config cannot be hijacked by the PR:** `.nightshift.toml` is read from the base-branch commit
+(`git show <base_sha>:.nightshift.toml`), so a PR cannot change its own test command, risky paths
+or policy.
+
+## 2. Live monitoring
+
+`dashboard.py` serves <http://127.0.0.1:8767/> (bound to 127.0.0.1): live Server-Sent Events from the
+trace files; current step and progress; every tool call with policy verdict (allow / deny + rule +
+reason) and result; decisions with the stated reason and whether code or the model decided; model
+calls with tokens, cost and "replayed"; budget bars (steps, tool calls, $, tokens, wall time); taint
+banner; risk findings; approval queue; audit-chain head. `python -m nightshift watch` is the
+terminal equivalent.
+
+## 3. Kill switch
+
+One latch (`latch.py::StopLatch`), one STOP file (`.nightshift/STOP`), four ways in: dashboard KILL
+button (`POST /api/kill`, requires a custom header so a cross-site form cannot trigger it),
+`python -m nightshift kill`, creating the file by hand, Ctrl+C. On trip:
+
+- the running subprocess **tree** is killed (`runner.py::kill_tree`: `taskkill /T /F` / `killpg`);
+- an in-flight model call is abandoned and its late result discarded (`llm.py::_cancellable`);
+- a tool whose result arrives after the trip is recorded as `tool_cancelled`, not as a result;
+- every queued step is recorded as `tool_cancelled`; the run ends `killed`; nothing is posted;
+- the STOP file persists: the listener refuses webhooks (HTTP 503) and new runs refuse to start any
+  tool until `python -m nightshift resume`.
+
+Tested end to end in `tests/test_e2e.py::KillSwitch::test_kill_mid_test_run` (kill 4 s into a 45 s
+test run: stops in seconds, no tool call after the `stop` event, `run_tests` and queued steps
+cancelled, no comments, chain verifies, a second run refuses to start) and in
+`test_core.py::test_kill_mid_run_kills_process_tree` (a grandchild process does not survive).
+
+## 4. Audit trail
+
+`audit.py`: one append-only JSONL per run in `traces/`. Event types: `run_start`, `step`,
+`observation`, `decision`, `policy`, `tool_call`, `tool_result`, `tool_cancelled`, `llm_call`,
+`llm_result`, `taint`, `approval_request`, `retry`, `error`, `budget`, `stop`, `run_end`. Each event
+has `seq`, `ts`, `run`, `prev` (hash of the previous event) and `hash` (SHA-256 of the canonical JSON
+of the event). Secrets (env values whose names contain KEY/TOKEN/SECRET/PASSWORD, the canary, and
+key-shaped strings) are redacted before writing. `python -m nightshift verify` detects edited,
+deleted, inserted or re-ordered lines, including an edit whose own hash was recomputed
+(`test_core.py::AuditTests`). `python -m nightshift replay <trace> --execute` reconstructs the run
+from scratch against a freshly seeded forge with the recorded model responses and compares the
+verdict and labels.
+
+## 5. Running untrusted code
+
+Running a PR's tests executes the PR's code. What Nightshift does: a temporary clone deleted after
+the run, an environment reduced to an allowlist (`runner.py::SAFE_ENV_KEYS`: no API keys, no
+tokens), time limits, output caps, process-tree kills, no shell. **What it does not do:** filesystem,
+network or syscall isolation. A malicious test can read your files or reach the network with your
+user's permissions. For real repositories, run Nightshift inside a container or VM with no
+credentials mounted.
+
+## 6. Not protected (known gaps)
+
+- A novel injection phrasing can evade the rules-based detector; the policy layers above still apply.
+- The forge and dashboard have no authentication; both bind to 127.0.0.1 only.
+- Approval-queue items are advisory; nothing enforces that a human reads them.
+- `fetch_doc` trusts the forge docs host; content from it is still scanned and wrapped as untrusted.
+- Comment text produced by the model is filtered for secrets, canary and URLs, not for tone or truth.
