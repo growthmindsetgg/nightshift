@@ -54,6 +54,22 @@ entry here (what happened, root cause, fix) and a regression test named after it
   pointing at an empty directory.
 - **Test:** `tests/test_lessons.py::test_L7_fix_never_pushes_what_the_tests_wrote`.
 
+## L8: one bad sentence from the model would have blocked the whole summary
+- **Found:** independent design review, before any live model run.
+- **What:** the summary comment (Nightshift's verdict, tests, risk) embedded the model's summary and
+  approval requests and went through the outbound filter as one piece. A model summary echoing a
+  link (prompts show the forge as `http://forge.local`, see L1) would get the entire summary denied.
+- **Fix:** model-written parts are filtered on their own and dropped individually (logged as
+  decisions); the placeholder URL is mapped back to the real forge in model output.
+- **Test:** `tests/test_e2e.py::ModelMisbehaviour::test_L8_bad_model_summary_drops_only_itself`.
+
+## L9: Ctrl+C on an idle stack engaged the kill switch
+- **Found:** independent review of the README's command sequence.
+- **What:** Ctrl+C out of `demo --hold` / `up` always wrote the STOP file, so the next documented
+  command refused to start until `resume`.
+- **Fix:** Ctrl+C engages the kill switch only while a run is in progress; on an idle stack it just exits.
+- **Test:** `tests/test_service.py::test_L9_sigint_idle_does_not_engage_kill_switch`.
+
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the
   Edit tool and are checked with `repr()`; `test_L5_no_control_characters_in_source` guards it.

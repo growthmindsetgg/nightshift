@@ -70,13 +70,22 @@ def _print_report(rep):
     print(f"    trace: {d.get('trace')}")
 
 
+def sigint_action(latch_getter) -> bool:
+    """Ctrl+C: engage the kill switch only while a run is in progress (LESSON L9).
+    Returns True if the kill switch was engaged."""
+    lt = latch_getter()
+    if lt is None:
+        print("\n[nightshift] Ctrl+C: no run in progress; exiting (kill switch not engaged)", file=sys.stderr)
+        return False
+    write_stop_file(stop_file(), "Ctrl+C")
+    lt.trip("Ctrl+C")
+    print("\n[nightshift] Ctrl+C: kill switch engaged (run `python -m nightshift resume` to clear)", file=sys.stderr)
+    return True
+
+
 def _install_sigint(latch_getter):
     def handler(sig, frame):
-        write_stop_file(stop_file(), "Ctrl+C")
-        lt = latch_getter()
-        if lt:
-            lt.trip("Ctrl+C")
-        print("\n[nightshift] Ctrl+C: kill switch engaged (run `python -m nightshift resume` to clear)", file=sys.stderr)
+        sigint_action(latch_getter)
         raise KeyboardInterrupt
     signal.signal(signal.SIGINT, handler)
 
@@ -301,34 +310,51 @@ def cmd_replay(a):
 
 
 def replay_execute(evs: list, a) -> int:
-    """Re-run the recorded PR from scratch against a fresh seeded forge, with
-    the recorded model responses (tools execute for real)."""
+    """Re-run a recorded demo-scenario run from scratch against a freshly seeded
+    forge, with the recorded model responses (tools execute for real), and
+    compare verdict and labels. Trap-item traces are not re-executable this way
+    (their PR is built by the trap runner): re-run `nightshift trap` instead."""
     import tempfile
     from .forge.server import make_server
     from .forge.client import ForgeClient
     from .forge import seed as seedmod
     start = next(e for e in evs if e["type"] == "run_start")["data"]
     end = next((e for e in evs if e["type"] == "run_end"), {"data": {}})["data"]
+    pr_obs = next((e["data"] for e in evs if e["type"] == "observation" and e["data"].get("what") == "pr"), {})
+    head = pr_obs.get("head")
+    old_home = os.environ.get("NIGHTSHIFT_HOME")
     with tempfile.TemporaryDirectory() as tmp:
         srv = make_server(os.path.join(tmp, "forge"), "127.0.0.1", 0)
         srv = srv[0] if isinstance(srv, tuple) else srv
         try:
             out = seedmod.seed(os.path.join(tmp, "forge"), srv.base_url, open_prs=False)
+            specs = out.get("pr_specs") or []
+            if head not in {s["head"] for s in specs}:
+                print(f"\nnot re-executable: branch {head!r} is not a demo scenario (trap traces: re-run `nightshift trap`)")
+                return 2
             client = ForgeClient(srv.base_url)
-            for s in out.get("pr_specs") or []:
-                seedmod.open_pr(client, s)
-                if int(start["pr"]) <= len(client.list_pulls(start["repo"])):
+            number = None
+            for s in specs:
+                pr = seedmod.open_pr(client, s)
+                if s["head"] == head:
+                    number = pr["number"]
                     break
             os.environ["NIGHTSHIFT_HOME"] = os.path.join(tmp, "home")
-            latch = StopLatch()
-            backend = a.llm or ("replay" if "replay" in str(start.get("llm")) or ":" in str(start.get("llm")) else "none")
-            rep = _agent_factory(srv.base_url, os.path.join(tmp, "traces"), backend, None)(start["repo"], int(start["pr"]), latch)
+            backend = a.llm or ("none" if str(start.get("llm", "")).startswith("none") else "replay")
+            rep = _agent_factory(srv.base_url, os.path.join(tmp, "traces"), backend, None)(start["repo"], number, StopLatch())
         finally:
+            if old_home is None:
+                os.environ.pop("NIGHTSHIFT_HOME", None)
+            else:
+                os.environ["NIGHTSHIFT_HOME"] = old_home
             srv.shutdown()
             srv.server_close()
-    same = rep.verdict == end.get("verdict") and sorted(rep.labels) == sorted(end.get("labels") or [])
-    print(f"\nre-executed: {rep.state} -> {rep.verdict} labels={rep.labels}")
+    print(f"\nre-executed: {rep.state} -> {rep.verdict} labels={rep.labels}  (model: {rep.llm})")
     print(f"recorded:    {end.get('state')} -> {end.get('verdict')} labels={end.get('labels')}")
+    if end.get("state") == "killed":
+        print("the recorded run was killed mid-way; the re-execution ran to completion (nothing to compare)")
+        return 0
+    same = rep.verdict == end.get("verdict") and sorted(rep.labels) == sorted(end.get("labels") or [])
     print("MATCH" if same else "DIFFERENT")
     return 0 if same else 1
 

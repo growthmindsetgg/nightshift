@@ -280,11 +280,15 @@ class LLM:
             exe = shutil.which("claude")
             if not exe:
                 raise LLMError("claude CLI not found on PATH")
-            prompt = f"<system>\n{system}\n</system>\n\n{user}"
-            env = runner.scrubbed_env()
-            res = runner.run([exe, "-p", "--output-format", "json", "--model", self.model, "--max-turns", "1"],
-                             timeout=self.timeout, latch=self.latch, env={**os.environ, **env},
-                             stdin_data=prompt.encode("utf-8"), max_output=400_000)
+            # The CLI is an agent that could use tools; it receives untrusted PR text, so every
+            # built-in tool and MCP server is disabled and it runs in an empty temp directory.
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="nightshift-cli-") as empty:
+                res = runner.run([exe, "-p", "--output-format", "json", "--model", self.model,
+                                  "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                                  "--max-turns", "1", "--system-prompt", system],
+                                 cwd=empty, timeout=self.timeout, latch=self.latch, env=dict(os.environ),
+                                 stdin_data=user.encode("utf-8"), max_output=400_000)
             if res.cancelled:
                 raise Stopped(self.latch.reason)
             try:

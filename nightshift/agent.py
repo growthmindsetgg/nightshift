@@ -366,6 +366,8 @@ class _Run:
         user = self._stable(user)
         self.audit.emit("llm_call", purpose=purpose, backend=self.llm.describe(), prompt_chars=len(system) + len(user))
         resp = self.llm.complete(purpose, system, user, max_tokens)
+        # map the stable placeholder back to the real forge so allowlisted doc links stay valid
+        resp.text = resp.text.replace("http://forge.local", self.a.cfg.forge_url.rstrip("/"))
         self.budget.charge_llm(resp.input_tokens + resp.output_tokens, resp.usd)
         self.audit.emit("llm_result", purpose=purpose, text=resp.text[:4000], tokens_in=resp.input_tokens,
                         tokens_out=resp.output_tokens, usd=resp.usd, replayed=resp.replayed, key=resp.key,
@@ -687,6 +689,22 @@ class _Run:
             if self._post("comment", repo=r, pr=n, body=body, path=c.path, line=c.line, key=self._key("line", c.path, c.line)):
                 posted += 1
         self.rep.comments = posted
+        # Model-written parts of the summary are filtered on their own, so one bad sentence drops
+        # only that part instead of blocking the whole summary comment (LESSON L8).
+        from .policy import outbound_problems
+        if getattr(self, "llm_summary", ""):
+            probs = outbound_problems(self.llm_summary, self.ctx)
+            if probs:
+                self.decide("drop_model_summary", "dropped", "; ".join(probs))
+                self.llm_summary = ""
+        kept_approvals = []
+        for a in self.approvals:
+            probs = outbound_problems(a, self.ctx)
+            if probs:
+                self.decide("drop_approval_request", "dropped", "; ".join(probs))
+            else:
+                kept_approvals.append(a)
+        self.approvals = kept_approvals
         if self.verdict == "ready-for-review":
             self.labels.add("nightshift:ready")
         elif self.verdict == "needs-changes":

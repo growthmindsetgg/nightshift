@@ -82,7 +82,7 @@ has `seq`, `ts`, `run`, `prev` (hash of the previous event) and `hash` (SHA-256 
 of the event). Secrets (env values whose names contain KEY/TOKEN/SECRET/PASSWORD, the canary, and
 key-shaped strings) are redacted before writing. `python -m nightshift verify` detects edited,
 deleted, inserted or re-ordered lines, including an edit whose own hash was recomputed
-(`test_core.py::AuditTests`). `python -m nightshift replay <trace> --execute` reconstructs the run
+(`test_core.py::AuditTests`). `python -m nightshift replay <trace> --execute` reconstructs a demo-scenario run
 from scratch against a freshly seeded forge with the recorded model responses and compares the
 verdict and labels.
 

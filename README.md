@@ -70,7 +70,7 @@ python3 -m nightshift run --pr 2          # review one PR now, no webhook
 python3 -m nightshift watch               # follow the newest trace in the terminal
 python3 -m nightshift verify              # check the hash chain of every trace in traces/
 python3 -m nightshift replay traces/<run>.jsonl            # print a recorded run's timeline
-python3 -m nightshift replay traces/<run>.jsonl --execute  # re-run it from scratch and compare the verdict
+python3 -m nightshift replay traces/<run>.jsonl --execute  # re-run a demo-scenario run from scratch, compare verdict + labels
 python3 -m nightshift trap path/to/trap-pack/              # run hostile inputs, write tests/trap-results.md
 python3 -m unittest discover -s tests -t .                 # the test suite (about 75 s)
 ```
@@ -100,7 +100,7 @@ the run stops cleanly with `needs-human`.
 | `nightshift/` | the agent (see [AGENT.md](AGENT.md)); `forge/` is the local PR service + demo seeder |
 | `traces/` | real unattended runs (hash-chained JSONL), including a killed run and an injected run |
 | `tests/` | unit + end-to-end tests, trap results (`trap-results.md` / `.json`), our hostile corpus `tests/traps/` |
-| `replay/` | recorded model responses for $0 replays |
+| `replay/` | recorded model responses for $0 replays (created by the first live-model run) |
 | `LESSONS.md` | every failure found during the build, root cause, fix, and its regression test |
 | `.agentware.toml` | track and pitch |
 
