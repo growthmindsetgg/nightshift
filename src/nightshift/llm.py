@@ -111,7 +111,11 @@ class LLM:
                  latch: StopLatch | None = None, timeout: float = 120.0, retries: int = 3,
                  on_retry: Callable[[int, str], None] | None = None,
                  sleep: Callable[[float], None] = time.sleep, transport=None):
-        self.backend = (backend or os.environ.get("NIGHTSHIFT_LLM") or "replay").strip().lower()
+        chosen = backend or os.environ.get("NIGHTSHIFT_LLM") or ""
+        if not chosen.strip():
+            # default: replay the recorded responses when there are any, else the rules-only review
+            chosen = "replay" if any(Path(cassette_dir).glob("*.json")) else "none"
+        self.backend = chosen.strip().lower()
         if self.backend not in ("anthropic", "openai", "ollama", "claude-cli", "replay", "none"):
             raise LLMError(f"unknown NIGHTSHIFT_LLM backend {self.backend!r}")
         env_model = {"anthropic": "NIGHTSHIFT_ANTHROPIC_MODEL", "openai": "NIGHTSHIFT_OPENAI_MODEL",
