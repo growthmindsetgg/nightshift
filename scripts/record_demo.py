@@ -43,8 +43,14 @@ CAPTION_JS = """
     document.body.appendChild(el);
   }
   el.textContent = text;
+  try { sessionStorage.setItem('__cap', text); } catch (e) {}
 }
 """
+
+# Re-creates the caption after any reload (the forge PR page auto-refreshes every 2 s).
+CAPTION_INIT = "(() => { const draw = () => { let t = null; try { t = sessionStorage.getItem('__cap'); } catch (e) {}" \
+    " if (!t || !document.body) return; (" + CAPTION_JS.strip() + ")(t); };" \
+    " document.addEventListener('DOMContentLoaded', draw); setInterval(draw, 500); })();"
 
 
 def card(title: str, lines: list[str]) -> str:
@@ -107,6 +113,14 @@ def main() -> int:
             ctx = browser.new_context(viewport={"width": 1280, "height": 720},
                                       record_video_dir=str(tmp / "video"), record_video_size={"width": 1280, "height": 720})
             page = ctx.new_page()
+            page.add_init_script(CAPTION_INIT)
+            shots = Path(a.out).with_suffix("").as_posix() + "-shots"
+            Path(shots).mkdir(parents=True, exist_ok=True)
+            shot_n = [0]
+
+            def snap():
+                shot_n[0] += 1
+                page.screenshot(path=f"{shots}/{shot_n[0]:02d}.png")
 
             def cap(text):
                 page.evaluate(CAPTION_JS, text)
@@ -115,7 +129,9 @@ def main() -> int:
                 page.goto(url)
                 page.wait_for_timeout(600)
                 cap(caption)
-                page.wait_for_timeout(int(secs * 1000))
+                page.wait_for_timeout(int(secs * 500))
+                snap()   # mid-scene check that the caption survived the page's auto-refresh
+                page.wait_for_timeout(int(secs * 500))
 
             page.goto(card("Reviews every pull request while you sleep", [
                 "Runs the tests in a sandbox, flags risky changes, comments on real changed lines",
@@ -144,7 +160,9 @@ def main() -> int:
                 page.wait_for_timeout(500)
                 cap(cap_dash)
                 end = wait_run_end(before)
-                page.wait_for_timeout(5500)
+                page.wait_for_timeout(2500)
+                snap()
+                page.wait_for_timeout(3000)
                 show(f"{FORGE}/demo-app/pull/{spec['number']}", cap_pr, 6.5)
 
             # kill switch scene
@@ -158,7 +176,9 @@ def main() -> int:
             page.get_by_role("button", name="KILL").first.click()
             cap("One click: the test process tree is killed, the running and queued steps are recorded as CANCELLED, nothing is posted.")
             wait_run_end(before, timeout=60)
-            page.wait_for_timeout(7000)
+            page.wait_for_timeout(3000)
+            snap()
+            page.wait_for_timeout(4000)
             cap("The latch stays engaged (new webhooks get HTTP 503) until `nightshift resume`.")
             page.wait_for_timeout(3500)
 

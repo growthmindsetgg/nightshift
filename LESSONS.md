@@ -169,6 +169,15 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
 - **Honest note:** without OS-level isolation PR code can still write anywhere the user can; these
   checks make tampering fail loudly instead of succeeding silently (SAFETY.md section 5).
 
+## L22: the first real model call would probably have returned no answer
+- **Found:** advisor review before any live model run.
+- **What:** the plan call capped `max_tokens` at 300 and the review at 1500, but on current Claude
+  models thinking counts toward `max_tokens` (and cannot be turned off on the default model), so the
+  reply could end before any answer text and the run would silently fall back to rules-only.
+- **Fix:** caps raised to 4000 / 8000 (caps, not spend: the dollar and token budgets bound spend); a
+  reply that stops at `max_tokens` with no text is a named `LLMError`.
+- **Test:** `test_llm.py::test_L22_max_tokens_with_no_answer_is_a_named_error`.
+
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the
   Edit tool and are checked with `repr()`; `test_L5_no_control_characters_in_source` guards it.
