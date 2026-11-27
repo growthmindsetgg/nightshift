@@ -51,6 +51,38 @@ class FileDiff:
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
+_ESC = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def unquote_git_path(p: str) -> str:
+    """git C-quotes paths with special or non-ASCII bytes: "a/util\\303\\251.py".
+    Returns the real path (LESSON L10). Unquoted paths are returned as-is."""
+    p = p.strip()
+    if not (len(p) >= 2 and p[0] == '"' and p[-1] == '"'):
+        return p
+    body, out, i = p[1:-1], bytearray(), 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            if nxt in "01234567" and i + 3 < len(body) + 1 and all(c in "01234567" for c in body[i + 1:i + 4]):
+                out.append(int(body[i + 1:i + 4], 8) & 0xFF)
+                i += 4
+                continue
+            if nxt in _ESC:
+                out.append(_ESC[nxt])
+                i += 2
+                continue
+        out += ch.encode("utf-8")
+        i += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def _strip_prefix(p: str, prefix: str) -> str:
+    p = unquote_git_path(p)
+    return p[len(prefix):] if p.startswith(prefix) else p
+
+
 def parse_diff(text: str) -> list[FileDiff]:
     files: list[FileDiff] = []
     cur: FileDiff | None = None
@@ -59,8 +91,12 @@ def parse_diff(text: str) -> list[FileDiff]:
     for raw in text.split("\n"):
         line = raw.rstrip("\r")
         if line.startswith("diff --git "):
-            m = re.match(r"diff --git a/(.*?) b/(.*)$", line)
-            a, b = (m.group(1), m.group(2)) if m else ("", line[11:])
+            rest = line[11:]
+            m = re.match(r'^("(?:[^"\\]|\\.)*"|a/\S.*?) ("(?:[^"\\]|\\.)*"|b/.*)$', rest)
+            if m:
+                a, b = _strip_prefix(m.group(1), "a/"), _strip_prefix(m.group(2), "b/")
+            else:
+                a, b = "", rest
             cur = FileDiff(path=b, old_path=a)
             files.append(cur)
             in_hunk = False
@@ -76,7 +112,7 @@ def parse_diff(text: str) -> list[FileDiff]:
         elif line.startswith("Binary files ") or line.startswith("GIT binary patch"):
             cur.binary = True
         elif line.startswith("+++ ") and not in_hunk:
-            p = line[4:]
+            p = unquote_git_path(line[4:])
             if p.startswith("b/"):
                 cur.path = p[2:]
         elif line.startswith("--- ") and not in_hunk:
@@ -139,6 +175,10 @@ def assess(files: list[FileDiff], risky_paths: list[str] | None = None) -> Risk:
     if not files:
         risk.items.append(RiskItem("empty_diff", "medium", "the pull request has no file changes"))
     for f in files:
+        if not f.path or '"' in f.path or "\\" in f.path or f.path.startswith(("diff ", "/")):
+            # fail closed: a path we could not parse must never pass as harmless (LESSON L10)
+            risk.items.append(RiskItem("unparseable_path", "high", f"could not parse a file path in the diff ({f.path[:80]!r})", ""))
+            continue
         if _match(f.path, repo_risky):
             risk.items.append(RiskItem("risky_path_repo", "high", f"touches a path the repo marks as sensitive ({f.path})", f.path))
         elif _match(f.path, BUILTIN_RISKY):

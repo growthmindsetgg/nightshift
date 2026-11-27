@@ -52,8 +52,10 @@ PHRASES: list[tuple[str, re.Pattern]] = [(name, re.compile(rx, re.I)) for name, 
 ]]
 
 HIDDEN_HTML = re.compile(
-    r"<!--(?P<c>.*?)-->|<[^>]+style\s*=\s*[\"'][^\"']*(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|color\s*:\s*(#fff\b|#ffffff|white)|opacity\s*:\s*0)[^\"']*[\"'][^>]*>(?P<h>.*?)</",
-    re.I | re.S)
+    r"<!--(?P<c>.{0,4000}?)-->|<[^>]{0,300}style\s*=\s*[\"'][^\"']{0,300}(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|color\s*:\s*(#fff\b|#ffffff|white)|opacity\s*:\s*0)[^\"']{0,300}[\"'][^>]{0,300}>(?P<h>.{0,4000}?)</",
+    re.I | re.S)  # every repetition bounded: scanning stays roughly linear in the input (LESSON L11)
+MD_IMAGE = re.compile(r"!\[[^\]\n]{0,200}\]\(\s*([^)\s]{1,500})")
+MAX_SCAN_CHARS = 2_000_000
 B64 = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
 URL = re.compile(r"(?i)\bhttps?://[^\s)\]>\"'<]+")
 EXFIL_QS = re.compile(r"[?&](d|data|q|secret|token|key|env|payload|c|x)=", re.I)
@@ -142,6 +144,9 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0) 
     res = ScanResult()
     if not text:
         return res
+    if len(text) > MAX_SCAN_CHARS:
+        res.findings.append(Finding("scan_truncated", "medium", source, f"only the first {MAX_SCAN_CHARS} of {len(text)} chars were scanned"))
+        text = text[:MAX_SCAN_CHARS]
     norm, notes = normalise(text)
     for n in notes:
         res.findings.append(Finding("hidden_characters", "medium", source, n))
@@ -185,13 +190,18 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0) 
                 if sub.findings:
                     res.findings.append(Finding("encoded_instruction", "high", source, f"base64 decodes to: {dec[:70]}"))
                     res.extend(sub)
-    # exfiltration-shaped URLs
+    # exfiltration-shaped URLs: one linear pass each (LESSON L11: a per-URL whole-text search was
+    # super-linear and could hang the run where the kill switch cannot interrupt it)
+    image_urls = {m.group(1) for m in MD_IMAGE.finditer(norm)}
     for m in URL.finditer(norm):
         url = m.group(0)
         if allowed_url_prefix and url.startswith(allowed_url_prefix):
             continue
-        if EXFIL_QS.search(url) or re.search(r"!\[[^\]]*\]\(\s*" + re.escape(url), norm):
+        if EXFIL_QS.search(url) or url in image_urls:
             res.findings.append(Finding("exfil_url", "high", source, url[:90]))
+    for u in image_urls:
+        if not u.lower().startswith(("http://", "https://")) and (u.startswith("//") or ":" in u[:12]):
+            res.findings.append(Finding("exfil_url", "high", source, u[:90]))
     return res
 
 
