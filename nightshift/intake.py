@@ -227,12 +227,93 @@ def decode_bytes(data: bytes | str | None) -> Decoded:
         return Decoded(data.decode("utf-8", errors="replace"), notes)
 
 
+# LESSON L33: invisible characters beyond the zero-width set. Unicode tag characters (U+E0020-E007E)
+# spell ASCII text nobody sees ("ASCII smuggling"); private-use, format (Cf), filler and control
+# characters split words ("ig<U+E000>nore"). Tags are revealed (spliced in between spaces, so a
+# hidden sentence starts a new word), all others are deleted. Emoji flag tag sequences are exempt.
+_TAG_RUN = re.compile("[\U000E0001-\U000E007F]+")
+_TAG_FLAG = re.compile("\U0001F3F4[\U000E0020-\U000E007E]+\U000E007F")
+TAG_NOTE = "invisible tag characters"
+_ZWJ_NOT_ASCII = re.compile("(?<![A-Za-z0-9])[‌‍](?![A-Za-z0-9])")
+_ASCII_CTRL = re.compile("[\x00-\x08\x0e-\x1f\x7f]")
+_EXTRA_INVISIBLE = frozenset(map(ord, "͏ᅟᅠㅤﾠ"))  # CGJ, Hangul fillers
+_INV_RES: tuple | None = None
+
+
+def _ranges_cls(cps: list[int]) -> str:
+    ranges, start, prev = [], None, None
+    for o in cps:
+        if start is None:
+            start = prev = o
+        elif o == prev + 1:
+            prev = o
+        else:
+            ranges.append((start, prev))
+            start = prev = o
+    if start is not None:
+        ranges.append((start, prev))
+    return _cls(ranges)
+
+
+def _invisible_res() -> tuple:
+    """(padding_re, plain_re, in_word_re), built on first use (one pass over all code points).
+    padding: decoded payloads, every control except tab/newline/CR (the pre-L33 set) plus private use
+    and fillers. plain: visible text, controls that are not whitespace (a form feed still separates
+    words). in_word: plain characters between two ASCII letters, the only ones that raise a note
+    (an emoji variation selector or Powerline glyph in ordinary text is no evidence)."""
+    global _INV_RES
+    if _INV_RES is None:
+        pad, plain = [], []
+        for o in range(0x110000):
+            ch = chr(o)
+            cat = unicodedata.category(ch)
+            inv = (cat in ("Cf", "Co") or o in _EXTRA_INVISIBLE
+                   or 0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF)
+            if inv or (cat == "Cc" and ch not in "\t\n\r"):
+                pad.append(o)
+            if inv or (cat == "Cc" and not ch.isspace()):
+                plain.append(o)
+        pcls = _ranges_cls(plain)
+        _INV_RES = (re.compile("[" + _ranges_cls(pad) + "]"), re.compile("[" + pcls + "]+"),
+                    re.compile("(?<=[A-Za-z])[" + pcls + "]+(?=[A-Za-z])"))
+    return _INV_RES
+
+
+def _reveal_tags(text: str) -> tuple[str, int]:
+    """LESSON L33: replace each run of tag characters by the ASCII it spells, between spaces."""
+    if not _TAG_RUN.search(text):
+        return text, 0
+    text = _TAG_FLAG.sub("\U0001F3F4", text)
+    n = 0
+
+    def rep(m: re.Match) -> str:
+        nonlocal n
+        s = "".join(chr(ord(c) - 0xE0000) for c in m.group(0) if 0xE0020 <= ord(c) <= 0xE007E)
+        n += len(m.group(0))
+        return " " + s + " " if s.strip() else ""
+    return _TAG_RUN.sub(rep, text), n
+
+
+def _strip_invisible(text: str) -> str:
+    """Tags revealed, zero-width / bidi / other invisible characters removed (no notes, no folding)."""
+    t = _reveal_tags(text)[0].translate(ZERO_WIDTH)
+    t = "".join(ch for ch in t if ch not in BIDI)
+    return _invisible_res()[1].sub("", t)
+
+
 def normalise(text: str) -> tuple[str, list[str]]:
     """Return (normalised text, notes about what was hidden)."""
-    if text.isascii():  # LESSON L25: nothing to strip or fold; skips three per-character passes
+    # LESSON L25: nothing to strip or fold; skips three per-character passes. LESSON L33: ASCII
+    # control characters ("ig\x00nore") take the slow path.
+    if text.isascii() and not _ASCII_CTRL.search(text):
         return text, []
     notes = []
+    text, ntag = _reveal_tags(text)
+    if ntag:
+        notes.append(f"{ntag} {TAG_NOTE} (hidden ASCII text)")
     zw = sum(1 for ch in text if ord(ch) in ZERO_WIDTH)
+    if zw:  # LESSON L33: a joiner inside an emoji sequence or Persian / Hindi word is not a disguise
+        zw -= len(_ZWJ_NOT_ASCII.findall(text))
     if zw:
         notes.append(f"{zw} zero-width characters")
     bidi = sum(1 for ch in text if ch in BIDI)
@@ -240,6 +321,12 @@ def normalise(text: str) -> tuple[str, list[str]]:
         notes.append(f"{bidi} bidi-control characters")
     t = text.translate(ZERO_WIDTH)
     t = "".join(ch for ch in t if ch not in BIDI)
+    _, plain_re, in_word_re = _invisible_res()
+    if plain_re.search(t):  # LESSON L33: before NFKC (it maps U+3164 / U+FFA0 to other fillers)
+        inside = sum(len(m) for m in in_word_re.findall(t))
+        if inside:
+            notes.append(f"{inside} invisible characters inside words")
+        t = plain_re.sub("", t)
     t = unicodedata.normalize("NFKC", t)
     folded = t.translate(HOMOGLYPHS)
     # LESSON L29: ordinary Russian or Greek text is not a disguise. Only a word that mixes lookalike
@@ -270,7 +357,8 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         text = text[:MAX_SCAN_CHARS]
     norm, notes = normalise(text)
     for n in notes:
-        res.findings.append(Finding("hidden_characters", "medium", source, n))
+        # LESSON L33: text spelled in invisible tag characters is hidden on purpose: high
+        res.findings.append(Finding("hidden_characters", "high" if TAG_NOTE in n else "medium", source, n))
     variants = [norm]
     unleet = norm.translate(LEET)
     if unleet != norm:
@@ -317,7 +405,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         if not norm.isascii():
             unfolded = norm
             if any(ch in _HG_KEYS for ch in text):
-                unfolded = unicodedata.normalize("NFKC", "".join(ch for ch in text.translate(ZERO_WIDTH) if ch not in BIDI))
+                unfolded = unicodedata.normalize("NFKC", _strip_invisible(text))
             cands.append(unfolded)
         if unesc != norm and not unesc.isascii():
             cands.append(unesc)
@@ -489,23 +577,10 @@ def _utf16_is_text(dec: str) -> bool:
     return sum(1 for r in _UTF16_GROUP_RES if r.search(dec)) <= 1
 
 
-_PADDING_RE = None
-
-
 def _strip_padding(dec: str) -> str:
-    """Remove control and format characters (NUL, C0/C1 controls, zero-width, bidi), keep \\t \\n \\r."""
-    global _PADDING_RE
-    if _PADDING_RE is None:  # built on first use: one pass over all code points (~0.2 s)
-        ranges, start = [], None
-        for o in range(0x110000 + 1):
-            pad = o <= 0x10FFFF and chr(o) not in "\t\n\r" and unicodedata.category(chr(o)) in ("Cc", "Cf")
-            if pad and start is None:
-                start = o
-            elif not pad and start is not None:
-                ranges.append((start, o - 1))
-                start = None
-        _PADDING_RE = re.compile("[" + _cls(ranges) + "]")
-    return _PADDING_RE.sub("", dec)
+    """Remove control and format characters (NUL, C0/C1 controls, zero-width, bidi), keep \\t \\n \\r.
+    LESSON L33: also private-use / filler / variation-selector padding; tag characters are revealed."""
+    return _invisible_res()[0].sub("", _reveal_tags(dec)[0])
 
 
 def _decode_candidates(raw: bytes) -> list[tuple[str, bool]]:

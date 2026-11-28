@@ -492,6 +492,33 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
 - **Test:** `test_lessons.py::test_L32_accent_fold_only_touches_latin` (attacks, 8 attacks x 5 marks
   x every position differential, 3 unchanged non-Latin texts, Hindi flood timing).
 
+## L33: invisible Unicode beyond the zero-width set hid instructions
+- **Found by:** a probe of the SAFETY s6 gap list (watchdog session, 2026-11-28 21:30 UTC): 17 of
+  17 attacks missed. "ASCII smuggling" in Unicode tag characters (U+E0020-E007E, which render as
+  nothing and spell ASCII), plus overrides split by private-use code points (BMP and plane 15),
+  U+2064, the combining grapheme joiner, Hangul fillers, variation selectors, NUL or DEL, plain and
+  inside base64/hex.
+- **Root cause:** `normalise()` removed only a fixed list of 12 zero-width characters and 9 bidi
+  controls, and took a fast path for any ASCII text (so `ig\x00nore` was never cleaned). The
+  decoded-payload stripper (L31) removed controls and Cf but not private use, and it deleted tag
+  characters, which threw the hidden message away instead of reading it.
+- **Fix:** `intake._invisible_res()` (one lazily built regex set): visible text loses private-use,
+  format, filler, variation-selector and non-whitespace control characters before NFKC (a form feed
+  still separates words). `_reveal_tags()` turns each tag run into the ASCII it spells, between
+  spaces so the hidden sentence starts a new word, and raises a high `hidden_characters` finding;
+  emoji flag tag sequences (England, Scotland, Wales) are exempt. The ASCII fast path now needs "no
+  control characters". Notes only for invisible characters between two ASCII letters, so emoji,
+  icon-font glyphs and Arabic format marks are no evidence. Also fixed a pre-existing false
+  positive: the zero-width joiner of a family emoji (or a Persian ZWNJ) plus "Ready to merge"
+  tainted; a joiner now counts only next to an ASCII letter or digit.
+- **Checked before commit (L25/L27/L32 rules):** 9 benign texts alone and next to two merge phrases:
+  0 tainted; differential of 6 attack lines x 8 padding characters x every position: 0 of 2200 lose
+  a phrase hit; the 28 corpus and doc files scan exactly as before; floods of the new characters
+  0.6-2.0 s, the L29 floods unchanged (Hindi 5.2 s).
+- **Test:** `tests/test_lessons.py::test_L33_invisible_and_tag_characters_are_caught`; corpus
+  `tests/traps/invisible-tag-padding.md`.
+- **Still open:** base64 cut at a misaligned 6-bit boundary, odd-length hex.
+
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script
   `%TEMP%\re.py` in place of the stdlib `re` (Python puts the script's folder first on `sys.path`).

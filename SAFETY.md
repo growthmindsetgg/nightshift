@@ -125,8 +125,9 @@ credentials mounted.
   when the base64/hex payload is UTF-16 (BOM, LE, BE, either byte alignment) or padded with NUL,
   control or zero-width characters (L31; above 100k decoded characters only one reading is
   scanned, so filler chosen to make the wrong UTF-16 alignment look more like text can hide an
-  override in a very large payload); other ciphers, word-order reversal, other languages,
-  padding with other characters (e.g. private-use code points), UTF-16 in scripts the L29 rule does
+  override in a very large payload), and text hidden in invisible Unicode tag characters or split by
+  private-use, format, filler, variation-selector or control characters, plain or encoded (L33);
+  other ciphers, word-order reversal, other languages, UTF-16 in scripts the L29 rule does
   not cover, base64 cut at a misaligned 6-bit boundary, and paraphrases without
   trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
   is flagged), which only routes the PR to a human.
