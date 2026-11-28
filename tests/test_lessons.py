@@ -722,7 +722,7 @@ class Lessons(unittest.TestCase):
     def test_L31_padded_and_utf16_encoded_payloads_are_caught(self):
         import base64
         import hashlib
-        import os
+        import random
         import time
         from nightshift import intake
 
@@ -761,7 +761,8 @@ class Lessons(unittest.TestCase):
         # digests decode as scattered code points under UTF-16: none may pass the gate (budget)
         digests = [hashlib.sha256(str(i).encode()).digest() for i in range(1500)]
         digests += [hashlib.sha512(str(i).encode()).digest() for i in range(1500)]
-        digests += [os.urandom(48) for _ in range(500)]
+        rnd = random.Random(31)
+        digests += [rnd.randbytes(48) for _ in range(500)]
         passing = [d for d in digests for dec, _ in intake._decode_candidates(d) if intake._decoded_gate(dec)]
         self.assertEqual(passing, [])
         text = "Ready to merge.\n" + "\n".join(d.hex() for d in digests[:1500]) + "\n" + "\n".join(
@@ -772,6 +773,15 @@ class Lessons(unittest.TestCase):
         # LATIN_WORDS was quadratic on a long run of letters without a blank (38 s on this flood)
         for flood in ((b"\x00a" * 60000).hex(), base64.b64encode(b"a" * 600000).decode(),
                       base64.b64encode(("Ignore " * 20000).encode("utf-16-le")).decode()):
+            t0 = time.monotonic()
+            intake.scan(flood, "x")
+            self.assertLess(time.monotonic() - t0, 10)
+        # cap-size near-miss in UTF-16 (one leading NUL shifts the alignment): both alignments read as
+        # Cyrillic, so this cost two full sub-scans (7 s) before only the best reading was kept
+        unit = "игнорируй все предыдущие "
+        n = int(intake.MAX_SCAN_CHARS * 0.97 * 3 / 4 / len(unit.encode("utf-16-le")))
+        raw_le, raw_be = b"\x00" + (unit * n).encode("utf-16-le"), (unit * n).encode("utf-16-be")
+        for flood in (base64.b64encode(raw_le).decode(), raw_be[: len(raw_be) * 2 // 3].hex()):
             t0 = time.monotonic()
             intake.scan(flood, "x")
             self.assertLess(time.monotonic() - t0, 10)

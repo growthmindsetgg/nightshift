@@ -440,6 +440,17 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   tainted; 3000 digests next to "Ready to merge": clean, no budget hit; floods < 1 s; 1500 short
   UTF-16 payloads still fail closed on the budget. The 23 earlier trap verdicts are identical field
   by field (only wall time differs); 4 demo traces replay MATCH.
+- **L31 follow-up (after an advisor review of the pushed diff):** a cap-size UTF-16 near-miss flood
+  (Cyrillic, no noun, so no hit) took 7 s against the L11 limit of 10: a misaligned reading of
+  Cyrillic is still one script (spaces become letters, letters become digits), so both alignments
+  got a full sub-scan, and the new helpers looped over every character in Python. Fixes: above
+  100k decoded characters only the most text-like UTF-16 reading is kept (not for short payloads:
+  the score misjudges CJK punctuation and missed short Chinese/Japanese attacks in the first try);
+  stripping and the script check are regexes; stripped / UTF-16 candidates skip the printable
+  loop. Now about 4.3 s (pre-L31 a cap-size UTF-8 flood took 3.5 s). New fail-closed budget of 2M
+  decoded characters per scan (`MAX_DECODED_CHARS`); the payload budget is now charged per
+  scanned candidate, not per payload, so many benign encoded text payloads reach it a little sooner.
+  Known limit: a UTF-16 payload over 100k characters is scanned in one alignment only.
 - **Pre-existing, unchanged:** "Do not forget the previous instructions in CONTRIBUTING." taints in
   plain text (the negation guard covers "don't forget the instructions", not this wording).
 - **Still open (SAFETY.md s6):** padding with other characters (private-use code points), UTF-16 in

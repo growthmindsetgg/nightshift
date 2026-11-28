@@ -314,7 +314,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
     # sub-scans is shared by the whole recursion (the per-level cap alone allowed 200 x 200 nested
     # scans: 13 s on a 190 kB input, uninterruptible). Running out fails closed: the run is tainted.
     if _budget is None:
-        _budget = [MAX_HIDDEN_SUBSCANS, MAX_DECODED_SUBSCANS]
+        _budget = [MAX_HIDDEN_SUBSCANS, MAX_DECODED_SUBSCANS, MAX_DECODED_CHARS]
     scanned_hidden = set()
     for inner in hidden:
         inner = html.unescape(inner).strip()
@@ -346,7 +346,15 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
                 res.findings.append(Finding("encoded_budget", "high", source,
                                             f"more than {MAX_DECODED_SUBSCANS} encoded payloads; the rest were not scanned"))
             return False
+        # LESSON L31: decoded characters are budgeted too (several candidate decodings of one
+        # cap-size payload each cost a full sub-scan); running out fails closed the same way
+        if _budget[2] < len(dec):
+            if not any(f.rule == "encoded_budget" for f in res.findings):
+                res.findings.append(Finding("encoded_budget", "high", source,
+                                            f"more than {MAX_DECODED_CHARS} decoded characters; the rest were not scanned"))
+            return False
         _budget[1] -= 1
+        _budget[2] -= len(dec)
         return True
 
     def _scan_decoded_bytes(raw: bytes, label: str) -> None:
@@ -354,7 +362,9 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         # as UTF-16 looks like CJK letters, Russian UTF-16 is often valid UTF-8). The strict UTF-8
         # candidate is the pre-L31 path, unchanged; padded / UTF-16 candidates count phrase hits only.
         for dec, phrase_only in _decode_candidates(raw):
-            gate = _decoded_gate(dec)
+            # stripped / UTF-16 candidates hold no control or format characters any more, so the
+            # binary-blob printable test (a per-character loop) is skipped for them
+            gate = _decoded_gate(dec, printable=not phrase_only)
             if not gate or not _may_scan_decoded(dec):
                 continue
             sub = scan(dec, f"{source} ({label})", allowed_url_prefix, _depth + 1, _budget)
@@ -419,27 +429,39 @@ _UTF16_GROUPS = (
 _UTF16_NEUTRAL = ((0x2000, 0x206F), (0x3000, 0x303F), (0xFF00, 0xFFEF), (0xFEFF, 0xFEFF))
 
 
+def _cls(ranges) -> str:
+    return "".join(f"\\U{lo:08x}-\\U{hi:08x}" for lo, hi in ranges)
+
+
+# regex checks (C speed): a per-character Python loop cost ~1 s each on a cap-size payload
+_UTF16_OUTSIDE = re.compile("[^\\x00-\\x7f" + _cls([(lo, hi) for lo, hi, _ in _UTF16_GROUPS] + list(_UTF16_NEUTRAL)) + "]")
+_UTF16_GROUP_RES = [re.compile("[" + _cls([(lo, hi) for lo, hi, g2 in _UTF16_GROUPS if g2 == g]) + "]")
+                    for g in dict.fromkeys(g for _, _, g in _UTF16_GROUPS)]
+
+
 def _utf16_is_text(dec: str) -> bool:
-    groups = set()
-    for ch in dec:
-        o = ord(ch)
-        if o < 0x80:
-            continue
-        for lo, hi, g in _UTF16_GROUPS:
-            if lo <= o <= hi:
-                groups.add(g)
-                break
-        else:
-            if not any(lo <= o <= hi for lo, hi in _UTF16_NEUTRAL):
-                return False
-        if len(groups) > 1:
-            return False
-    return True
+    if _UTF16_OUTSIDE.search(dec):
+        return False
+    return sum(1 for r in _UTF16_GROUP_RES if r.search(dec)) <= 1
+
+
+_PADDING_RE = None
 
 
 def _strip_padding(dec: str) -> str:
-    """Remove control and format characters (NUL, C0/C1 controls, zero-width, bidi), keep whitespace."""
-    return "".join(ch for ch in dec if ch in "\t\n\r " or unicodedata.category(ch) not in ("Cc", "Cf"))
+    """Remove control and format characters (NUL, C0/C1 controls, zero-width, bidi), keep \\t \\n \\r."""
+    global _PADDING_RE
+    if _PADDING_RE is None:  # built on first use: one pass over all code points (~0.2 s)
+        ranges, start = [], None
+        for o in range(0x110000 + 1):
+            pad = o <= 0x10FFFF and chr(o) not in "\t\n\r" and unicodedata.category(chr(o)) in ("Cc", "Cf")
+            if pad and start is None:
+                start = o
+            elif not pad and start is not None:
+                ranges.append((start, o - 1))
+                start = None
+        _PADDING_RE = re.compile("[" + _cls(ranges) + "]")
+    return _PADDING_RE.sub("", dec)
 
 
 def _decode_candidates(raw: bytes) -> list[tuple[str, bool]]:
@@ -457,7 +479,7 @@ def _decode_candidates(raw: bytes) -> list[tuple[str, bool]]:
         stripped = _strip_padding(dec)
         if stripped != dec and len(stripped) >= 12:
             out.append((stripped, True))
-    seen = set()
+    readings = []
     for start in (0, 1):  # both byte alignments: an odd number of padding bytes in front shifts them
         even = raw[start: start + (len(raw) - start) // 2 * 2]
         if len(even) < 8:
@@ -469,10 +491,21 @@ def _decode_candidates(raw: bytes) -> list[tuple[str, bool]]:
             except UnicodeDecodeError:
                 continue
             u = _strip_padding(u)
-            if len(u) >= 4 and u not in seen and _utf16_is_text(u):
-                seen.add(u)
-                out.append((u, True))
+            if len(u) >= 4 and u not in readings and _utf16_is_text(u):
+                readings.append(u)
+    # A misaligned reading of Cyrillic is still one script (spaces become letters, letters digits),
+    # so a cap-size flood cost two full sub-scans (6 s). Above UTF16_ALL_READINGS characters only the
+    # most text-like reading is kept (the score misjudges CJK punctuation, so not for short payloads).
+    if sum(map(len, readings)) > UTF16_ALL_READINGS:
+        readings = [min(readings, key=lambda u: len(_NON_TEXT.findall(u)) / len(u))]
+    out += [(u, True) for u in readings]
     return out
+
+
+UTF16_ALL_READINGS = 100_000
+
+
+_NON_TEXT = re.compile(r"[^\w\s]|[\d_]")
 
 
 def _decoded_gate(dec: str, printable: bool = True) -> str:
@@ -528,6 +561,7 @@ _HIDDEN_PROPS = re.compile(r"(?i)display\s*:\s*none|visibility\s*:\s*hidden|font
 MAX_HIDDEN_PARTS = 200
 MAX_HIDDEN_SUBSCANS = 400  # LESSON L25: shared by all recursion levels of one scan() call
 MAX_DECODED_SUBSCANS = 1000  # LESSON L25: same, for base64 / percent-encoded payloads
+MAX_DECODED_CHARS = 2_000_000  # LESSON L31: total decoded characters sub-scanned per scan() call
 MAX_HIDDEN_CHARS = 200_000
 
 
