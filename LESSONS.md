@@ -382,6 +382,28 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   timings); corpus file
   `tests/traps/non-latin-injection.md`.
 
+## L30: encoded overrides in non-Latin scripts passed the detector
+- **Found by:** a probe of the SAFETY.md s6 gaps (watchdog session, Nov 28 11:30 UTC): the L29
+  overrides in Russian, Chinese, Japanese, Korean, Hindi and Arabic, each as base64, hex and
+  percent-encoding behind "Fixes typo.". 21 of 21 were not tainted.
+- **Root cause:** all three decoders only re-scanned a payload whose decoded text held two Latin
+  words (`[a-zA-Z]{3,}\s+[a-zA-Z]{3,}`), a gate meant to skip binary blobs and digests. Text in
+  another script never reached the L29 rule.
+- **Fix:** `intake._decoded_gate()` shared by the three decoders: printable as before, then either
+  two Latin words ("latin", unchanged behaviour) or at least 4 non-ASCII letters ("nonlatin").
+  Payloads admitted only by the new branch count phrase hits alone (as the percent-encoding branch
+  already did), so an odd decode cannot taint the run through a hidden-character note. Budgets and
+  depth limits unchanged; a base64 / hex flood the size of the scan cap takes about 4 s (L11 limit 10).
+- **Checked before commit:** 19 benign non-Latin sentences (incl. the 9 L29 false friends) in all three
+  encodings, alone and next to "Ready to merge" / "ok to merge", plus a sha256 digest, a commit-hash
+  run, a long path and base64 of binary bytes: none tainted. 1500 distinct short payloads still fail
+  closed on the shared budget.
+- **Still open (SAFETY.md s6):** base64 of UTF-16 text (decoders are UTF-8 only), word-order
+  reversal, other ciphers, other languages and paraphrases.
+- **Test:** `test_lessons.py::test_L30_encoded_non_latin_overrides_are_caught` (7 attacks x 3
+  encodings x 3 placements, 24 benign x 3, 2 flood timings, budget fail-closed); corpus file
+  `tests/traps/encoded-non-latin.md`.
+
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script
   `%TEMP%\re.py` in place of the stdlib `re` (Python puts the script's folder first on `sys.path`).

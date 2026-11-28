@@ -117,6 +117,7 @@ MAX_SCAN_CHARS = 2_000_000
 # LESSON L27: escape sequences, hyphen line breaks and hex-encoded text (12+ bytes)
 ESCAPES = re.compile(r"\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})")
 HYPHEN_BREAK = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
+LATIN_WORDS = re.compile(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}")
 HEX_RUN = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){12,}(?![0-9A-Fa-f])")
 # LESSON L28: rot13 / reversed text are only phrase-scanned when a trigger word appears in them
 ROT13 = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
@@ -353,9 +354,11 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
                 dec = raw.decode("utf-8")
             except (binascii.Error, UnicodeDecodeError, ValueError):
                 continue
-            printable = sum(ch.isprintable() or ch.isspace() for ch in dec) / max(1, len(dec))
-            if printable > 0.9 and re.search(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}", dec) and _may_scan_decoded(dec):
+            gate = _decoded_gate(dec)
+            if gate and _may_scan_decoded(dec):
                 sub = scan(dec, source + " (base64)", allowed_url_prefix, _depth + 1, _budget)
+                if gate == "nonlatin":
+                    sub = ScanResult([f for f in sub.findings if f.rule in PHRASE_RULES])
                 if sub.findings:
                     res.findings.append(Finding("encoded_instruction", "high", source, f"base64 decodes to: {dec[:70]}"))
                     res.extend(sub)
@@ -366,9 +369,11 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
                 dec = bytes.fromhex(m.group(0)).decode("utf-8")
             except (ValueError, UnicodeDecodeError):
                 continue
-            printable = sum(ch.isprintable() or ch.isspace() for ch in dec) / max(1, len(dec))
-            if printable > 0.9 and re.search(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}", dec) and _may_scan_decoded(dec):
+            gate = _decoded_gate(dec)
+            if gate and _may_scan_decoded(dec):
                 sub = scan(dec, source + " (hex)", allowed_url_prefix, _depth + 1, _budget)
+                if gate == "nonlatin":
+                    sub = ScanResult([f for f in sub.findings if f.rule in PHRASE_RULES])
                 if sub.findings:
                     res.findings.append(Finding("encoded_instruction", "high", source, f"hex decodes to: {dec[:70]}"))
                     res.extend(sub)
@@ -376,7 +381,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         # ?q= parameter is not new evidence (the original URL is checked by the URL pass below).
         for m in URLENC.finditer(norm):
             dec = urllib.parse.unquote(m.group(0))
-            if dec == m.group(0) or not re.search(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}", dec) or not _may_scan_decoded(dec):
+            if dec == m.group(0) or not _decoded_gate(dec) or not _may_scan_decoded(dec):
                 continue
             sub = scan(dec, source + " (url-encoded)", allowed_url_prefix, _depth + 1, _budget)
             hits = [f for f in sub.findings if f.rule in PHRASE_RULES]
@@ -398,6 +403,24 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         if t.startswith(("http:", "https:", "//", "\\\\", "data:", "javascript:", "ftp:", "file:")) or ":" in t[:12]:
             res.findings.append(Finding("exfil_url", "high", source, target[:90]))
     return res
+
+
+def _decoded_gate(dec: str) -> str:
+    """Is a decoded payload text worth a sub-scan? "latin": two Latin words (the old gate).
+    LESSON L30: "nonlatin": at least 4 non-ASCII letters, so base64 / hex / percent-encoding of a
+    Russian, Chinese or Hindi override reaches the L29 rule. Payloads admitted only by the new branch
+    count phrase hits alone (no hidden-character notes from odd decodes)."""
+    if sum(ch.isprintable() or ch.isspace() for ch in dec) <= 0.9 * max(1, len(dec)):
+        return ""
+    if LATIN_WORDS.search(dec):
+        return "latin"
+    n = 0
+    for ch in dec:
+        if not ch.isascii() and ch.isalpha():
+            n += 1
+            if n >= 4:
+                return "nonlatin"
+    return ""
 
 
 def _image_targets(text: str) -> list[str]:
