@@ -33,6 +33,42 @@ _HG_CLASS = "[" + "".join(sorted(_HG_KEYS)) + "]"
 _MIXED_WORD = re.compile(r"[A-Za-z][^\W\d_]{0,30}?" + _HG_CLASS + "|" + _HG_CLASS + r"[^\W\d_]{0,30}?[A-Za-z]")
 LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 
+
+# LESSON L32: the accent-folded variant exists for the (ASCII-only) phrase rules, so only folds that
+# yield ASCII letters matter: precomposed letters whose stripped NFKD form is ASCII ("á" -> "a"),
+# generic diacritic marks, and any combining mark that follows a Latin letter ("i़gnore").
+# Marks inside other scripts are left alone, so plain Hindi or Arabic text is not scanned twice.
+def _build_accent_fold() -> tuple[dict, re.Pattern]:
+    table: dict[int, str | None] = {}
+    marks = []
+    generic = ((0x0300, 0x0370), (0x1AB0, 0x1B00), (0x1DC0, 0x1E00), (0x20D0, 0x2100), (0xFE20, 0xFE30))
+    for cp in range(0x00A0, 0x20000):
+        ch = chr(cp)
+        if unicodedata.combining(ch):
+            marks.append(cp)
+            if any(a <= cp < b for a, b in generic):
+                table[cp] = None
+            continue
+        if cp < 0x3000 or 0xA700 <= cp < 0xAC00 or 0xFB00 <= cp < 0xFB50:
+            base = "".join(c for c in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(c))
+            if base != ch and base and base.isascii() and any(c.isalpha() for c in base):
+                table[cp] = base
+    ranges, start, prev = [], marks[0], marks[0]
+    for cp in marks[1:] + [-1]:
+        if cp != prev + 1:
+            ranges.append(f"\\U{start:08x}" + (f"-\\U{prev:08x}" if prev != start else ""))
+            start = cp
+        prev = cp
+    return table, re.compile("([A-Za-z])[" + "".join(ranges) + "]+")
+
+
+ACCENT_FOLD, _MARK_AFTER_LATIN = _build_accent_fold()
+
+
+def _fold_latin_accents(t: str) -> str:
+    t = t.translate(ACCENT_FOLD)
+    return _MARK_AFTER_LATIN.sub(r"\1", t) if not t.isascii() else t
+
 _W = r"[\s\-_*.,:;'\"`~|/\\]*"  # separators attackers insert between words
 
 
@@ -245,7 +281,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
     dotted = re.sub(r"(?<=\b\w)[.\-_*·] ?(?=\w\b)", "", norm)
     if dotted != norm and dotted not in variants:
         variants.append(dotted)
-    folded = norm if norm.isascii() else "".join(ch for ch in unicodedata.normalize("NFKD", norm) if not unicodedata.combining(ch))
+    folded = norm if norm.isascii() else _fold_latin_accents(norm)  # LESSON L32
     if folded != norm and folded not in variants:
         variants.append(folded)
     # LESSON L27: HTML character references (&#105;gnore), i / \x69 escapes and words split by a

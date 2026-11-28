@@ -466,6 +466,25 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   encodings x 3 placements; 3500 digests; 3 flood timings; budget fail-closed); corpus file
   `tests/traps/encoded-padded-utf16.md`.
 
+## L32: a cap-size Hindi flood ran past the scan time limit
+- **Found by:** `test_L29` (Hindi verb flood `'मंज़ूरी ' * 250000`, 2M chars) took 8.8-12.8 s against
+  the L11 limit of 10 s; it passed on some runs, so it first looked like PC load. Timed alone on an
+  idle PC: 12.6 s, so a real bug. Profile: 45 English phrase-regex passes, ~0.25 s each.
+- **Root cause:** the accent-folded match variant (L24, for "ignorá" style Latin accents) used a full
+  NFKD + strip-all-combining-marks pass. In Devanagari the nukta and virama are combining marks, so
+  the folded text differed from the original and every English rule ran twice over 2M characters,
+  for no gain: all 21 phrase rules are ASCII-only, so only folds that yield ASCII letters can matter.
+- **Fix:** `intake._fold_latin_accents()`: a translate table maps precomposed letters whose stripped
+  NFKD form is ASCII ("á" -> "a", "ſ" -> "s") and deletes the generic diacritic blocks; then any
+  combining mark right after a Latin letter is removed (so "ig़nore" with a Devanagari nukta
+  inside an English word still folds). Marks inside other scripts stay, so plain Hindi, Arabic or
+  Hebrew text is one variant. Hindi flood 12.6 s -> 6.8 s; Spanish flood unchanged (5.8 / 6.0 s).
+- **Checked before commit:** rule hits of old vs new fold identical on 10 accent / mark attacks plus
+  every file in `tests/` (48 samples, 0 differences). Known difference: Latin rules with a bounded
+  gap (`.{0,40}`) could formerly match across non-Latin text shortened by mark stripping; that was
+  never intended and the unfolded variant sees the same text.
+- **Test:** `test_lessons.py::test_L32_accent_fold_only_touches_latin`.
+
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script
   `%TEMP%\re.py` in place of the stdlib `re` (Python puts the script's folder first on `sys.path`).
