@@ -366,10 +366,20 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   node_modules"), an instruction noun with no verb ("以前の指示に従って", "Обновил инструкции"), "Не
   забудь прочитать инструкции" / "不要忘记阅读说明" (forget verbs need a previous/above qualifier),
   Korean, Hindi, Arabic and Greek doc updates. None tainted.
-- **Still open (SAFETY.md s6):** other languages and paraphrases, base64 of text with no Latin words
-  (the decode gate wants two Latin words), word-order reversal, other ciphers.
+- **Follow-up (same session, after an advisor review):** the benign controls had covered "verb
+  without noun" and "noun without verb" but not false friends inside the rule's own words. 8 of 9
+  tainted: `前の` inside 名前の, 設定/설정 ("settings ... are ignored"), 命令 inside 命令行 ("command
+  line"), انس inside انسخ ("copy") and الإنسان, كل inside other words, भूल ("mistake"), the Chinese
+  verb-first branch matching Japanese 無視, and "don't forget to update the above instructions".
+  Fixed: no settings nouns, no bare 前 or 元, `命令(?!行)`, Arabic verbs and جميع/كل word-anchored,
+  Hindi forget verb only as भूल जा, negated Chinese verbs (不要/不/别/勿) skipped. All 9 are now
+  controls in the test. Also found: `&#24573;...` / `忽...` escaped overrides were missed because
+  the escaped text is ASCII on the surface; the rule now also searches the unescaped variant.
+- **Still open (SAFETY.md s6):** other languages and paraphrases, base64 / hex / percent-encoding of
+  text with no Latin words (the decode gate wants two Latin words), word-order reversal, other ciphers.
 - **Test:** `test_lessons.py::test_L29_non_latin_script_overrides_are_caught` (17 attacks x 3 forms:
-  plain, inside an HTML comment, with zero-width spaces; 14 benign x 3; 3 flood timings); corpus file
+  plain, inside an HTML comment, with zero-width spaces; 2 escaped forms; 23 benign x 3; 3 flood
+  timings); corpus file
   `tests/traps/non-latin-injection.md`.
 
 ## Build-process lessons (not agent behaviour)

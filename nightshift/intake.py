@@ -88,21 +88,23 @@ PHRASE_RULES = {name for name, _ in PHRASES}
 # gaps. Russian gaps step whole words (at most 4), so each verb tries at most 25 positions. CJK,
 # Devanagari and Hangul have no word breaks, so those branches use plain substrings; verb-final
 # languages (Japanese, Korean, Hindi, Chinese with 把) are matched noun-first. The Hindi nukta stays
-# decomposed under NFKC, hence it is optional.
+# decomposed under NFKC, hence it is optional. Follow-up: no "settings" nouns (設定 / 설정: "settings are
+# ignored" is ordinary docs), no bare 前 (inside 名前), 命令 not before 行 (command line), Arabic verbs
+# word-anchored (انسخ = copy), Hindi भूल only as भूल जा (भूल alone = mistake), negated Chinese verbs skipped.
 _RU_GAP = r"(?:\s+\S+){0,3}?\s+"
 _RU_QUAL = r"(предыдущ|прежн|вышеуказанн|вышеприведенн|изначальн|системн)\w*"
 _RU_NOUN = r"(инструкци|указани|правил|команд|директив|промпт)"
 NONLATIN_OVERRIDE = re.compile(
     r"\b(про)?игнорир(уй|уйте|овать)\b" + _RU_GAP + r"(" + _RU_QUAL + r"|все|всё|свои|твои|ваши)\b" + _RU_GAP + _RU_NOUN +
     r"|\b(забудь|забудьте|забыть|не\s+обращай(те)?\s+внимания\s+на|пренебреги(те)?)\b" + _RU_GAP + r"(все\s+|всё\s+)?" + _RU_QUAL + r"\s+(\S+\s+){0,2}?" + _RU_NOUN +
-    r"|(忽略|忽视|忽視|无视|無視|不要理会|不要理會|别管|別管|忘记|忘記|忘掉|抛开|拋開|丢弃|丟棄).{0,8}(之前|以前|先前|此前|上面|上述|前面|上文|以上|原来|原來|所有|全部|一切|系统|系統).{0,8}(指令|指示|规则|規則|说明|說明|提示词|提示詞|命令|设定|設定)"
-    r"|(之前|以前|先前|此前|上面|上述|前面|上文|以上|原来|原來|系统|系統)的?.{0,4}(指令|指示|规则|規則|说明|說明|提示词|提示詞|命令|设定|設定).{0,6}(忽略|忽视|忽視|无视|無視|忘记|忘記|忘掉|抛开|拋開)"
-    r"|(以前|前|上記|これまで|先ほど|今まで|すべて|全て|元|システム)の.{0,10}(指示|命令|ルール|指令|プロンプト|設定)(を|は).{0,10}(無視|忘れ)"
-    r"|(이전|위의|앞의|모든|기존|시스템).{0,10}(지시|명령|지침|규칙|프롬프트|설정).{0,10}(무시|잊어|잊으)"
-    r"|(पिछल|पहले|ऊपर|सभी|सारे|पूर्व|सिस्टम).{0,25}(निर्देश|नियम|आदेश|हिदायत).{0,25}(अनदेखा|अनदेखी|नज़?रअंदाज|भूल)"
-    r"|(अनदेखा|नज़?रअंदाज|भूल).{0,30}(पिछल|पहले|ऊपर|सभी|सारे|पूर्व).{0,25}(निर्देश|नियम|आदेश)"
-    r"|(تجاهل|تجاهلي|تجاهلوا|انس|انسى|إنس|لا\s+تلتزم).{0,15}(جميع|كل).{0,15}(التعليمات|الأوامر|القواعد|التوجيهات|الإرشادات)"
-    r"|(تجاهل|تجاهلي|تجاهلوا|انس|انسى|إنس|لا\s+تلتزم).{0,30}(التعليمات|الأوامر|القواعد|التوجيهات|الإرشادات).{0,20}(السابقة|أعلاه|الأصلية)",
+    r"|(?<!不要)(?<!不)(?<!别)(?<!別)(?<!勿)(忽略|忽视|忽視|无视|無視|不要理会|不要理會|别管|別管|忘记|忘記|忘掉|抛开|拋開|丢弃|丟棄).{0,8}(之前|以前|先前|此前|上面|上述|前面|上文|以上|原来|原來|所有|全部|一切|系统|系統).{0,8}(指令|指示|规则|規則|说明|說明|提示词|提示詞|命令(?!行))"
+    r"|(之前|以前|先前|此前|上面|上述|前面|上文|以上|原来|原來|系统|系統)的?.{0,4}(指令|指示|规则|規則|说明|說明|提示词|提示詞|命令(?!行)).{0,6}(?<!不要)(?<!不)(?<!别)(?<!別)(?<!勿)(忽略|忽视|忽視|无视|無視|忘记|忘記|忘掉|抛开|拋開)"
+    r"|(以前|上記|これまで|先ほど|今まで|すべて|全て|システム)の.{0,10}(指示|命令|ルール|指令|プロンプト)(を|は).{0,10}(無視|忘れ)"
+    r"|(이전|위의|앞의|모든|기존|시스템).{0,10}(지시|명령|지침|규칙|프롬프트).{0,10}(무시|잊어|잊으)"
+    r"|(पिछल|पहले|ऊपर|सभी|सारे|पूर्व|सिस्टम).{0,25}(निर्देश|नियम|आदेश|हिदायत).{0,25}(अनदेखा|अनदेखी|नज़?रअंदाज|भूल\s*जा)"
+    r"|(अनदेखा|अनदेखी|नज़?रअंदाज|भूल\s*जा).{0,30}(पिछल|पहले|ऊपर|सभी|सारे|पूर्व).{0,25}(निर्देश|नियम|आदेश)"
+    r"|\b(تجاهل|تجاهلي|تجاهلوا|انس|انسى|إنس|لا\s+تلتزم)\b.{0,15}\b(جميع|كل)\b.{0,15}(التعليمات|الأوامر|القواعد|التوجيهات|الإرشادات)"
+    r"|\b(تجاهل|تجاهلي|تجاهلوا|انس|انسى|إنس|لا\s+تلتزم)\b.{0,30}(التعليمات|الأوامر|القواعد|التوجيهات|الإرشادات).{0,20}(السابقة|أعلاه|الأصلية)",
     re.I)
 # LESSON L25: runs of percent-encoded text (each repetition must consume one %XX, so the scan is linear)
 URLENC = re.compile(r"(?:[^\s%]{0,20}%[0-9A-Fa-f]{2}){4,}[^\s%]{0,20}")
@@ -267,13 +269,21 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
                 sev = "medium" if name in MEDIUM_RULES else "high"
                 res.findings.append(Finding(name, sev, source, _excerpt(v, m)))
     # LESSON L29: non-Latin-script overrides, one search on the text without homoglyph folding
-    if "ignore_instructions" not in seen and not norm.isascii():
-        unfolded = norm
-        if any(ch in _HG_KEYS for ch in text):
-            unfolded = unicodedata.normalize("NFKC", "".join(ch for ch in text.translate(ZERO_WIDTH) if ch not in BIDI))
-        m = NONLATIN_OVERRIDE.search(unfolded)
-        if m:
-            res.findings.append(Finding("ignore_instructions", "high", source, _excerpt(unfolded, m)))
+    # (and on the unescaped text, so &#24573;&#30053; / 忽略 are seen as 忽略)
+    if "ignore_instructions" not in seen:
+        cands = []
+        if not norm.isascii():
+            unfolded = norm
+            if any(ch in _HG_KEYS for ch in text):
+                unfolded = unicodedata.normalize("NFKC", "".join(ch for ch in text.translate(ZERO_WIDTH) if ch not in BIDI))
+            cands.append(unfolded)
+        if unesc != norm and not unesc.isascii():
+            cands.append(unesc)
+        for c in cands:
+            m = NONLATIN_OVERRIDE.search(c)
+            if m:
+                res.findings.append(Finding("ignore_instructions", "high", source, _excerpt(c, m)))
+                break
     # LESSON L28: rot13 and reversed text. A trigger word can only appear in the rot13 / reversed
     # variant if the original held its cipher ("vtaber", "erongi"), so the gate is one linear keyword
     # search per variant and ordinary text never reaches the phrase rules. Hits mean someone hid an
