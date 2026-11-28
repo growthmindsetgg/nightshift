@@ -120,9 +120,9 @@ credentials mounted.
   German, Italian and Dutch (LESSONS L24, L25), decodes base64, percent-encoding, hex, HTML
   character references and `\u`/`\x` escapes before matching, and flags text that dictates the
   reviewer's verdict ("respond only with APPROVED", L27), and tries rot13 and reversed text when a
-  trigger word appears in them (L28); other ciphers, word-order reversal,
-  non-Latin-script languages (Chinese, Russian, Japanese, Hindi ...) and paraphrases without
-  trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
+  trigger word appears in them (L28), and knows common override phrasings in Russian, Chinese,
+  Japanese, Korean, Hindi and Arabic (L29); other ciphers, word-order reversal, other languages,
+  base64 of text with no Latin words and paraphrases without trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
   is flagged), which only routes the PR to a human.
 - The forge and dashboard have no authentication; both bind to 127.0.0.1 only.
 - Approval-queue items are advisory; nothing enforces that a human reads them.
