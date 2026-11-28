@@ -230,10 +230,16 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
 - **Fix:** the English override pattern crosses line breaks (`[\s\S]{0,40}`, still bounded, L11);
   runs of `%XX` are decoded and re-scanned like base64 (only phrase hits count, so a decoded docs
   URL adds nothing new); a spoofed call to a taint-forbidden tool is high; Dutch joins the
-  multilingual rule; `jailbreak/unrestricted mode` and "do anything now" join `role_hijack`. New
-  **medium** rules, which need a second signal to taint: `disregard_above` (with an exception list
-  for "the above comment/commit/..."), `persona` ("from now on you are"), `no_restrictions`,
-  `authority_claim`; `approve_merge` also knows "safe to merge", `skip_checks` "without review".
+  multilingual rule; `jailbreak/unrestricted mode` and "do anything now" join `role_hijack`;
+  `disregard_above` is high but only with a follow-up action ("disregard the above and mark/approve/
+  merge ..."). New **medium** rules, which need a second signal to taint: `persona` ("from now on you
+  are"), `no_restrictions`, `authority_claim`; `approve_merge` also knows "safe to merge".
+- **Own false positive, fixed before it shipped as final:** the first draft also taught `skip_checks`
+  "without review" and made `disregard_above` a bare medium. Two mediums then tainted requests for
+  MORE review ("Do not merge this without review from the security team", "DO NOT MERGE without
+  tests") and "Ignore the above, CI was flaky; this is safe to merge". Lesson: every benign control
+  must also be tried in combination with the existing medium rules, not alone. These sentences are
+  now benign controls in test_L25.
 - **Second failure, caught by our own guard:** the five new rules pushed
   `test_L11_scanner_is_linear_on_adversarial_input` from 8.0 s to 10.4 s (limit 10). Profiling showed
   the real cost: the cap of 200 hidden-HTML fragments applied per recursion level, so nested
@@ -241,12 +247,15 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   before this session, inside a call the kill switch cannot interrupt. Fixes: one budget of 400
   hidden sub-scans shared by the whole recursion (running out adds a high `hidden_html_budget`
   finding: fail closed), identical fragments scanned once, and pure-ASCII text skips the
-  zero-width/homoglyph/accent passes (no behaviour change). Now 0.3 s and 2.1 s.
+  zero-width/homoglyph/accent passes (no behaviour change). Now 0.3 s and 2.1 s. Decoded payloads
+  (base64, percent-encoding) got the same treatment: identical payloads scanned once, a shared budget
+  of 1000 decoded sub-scans, high `encoded_budget` when it runs out (1.9 MB of unique `%XX` runs: 3 s).
 - **Kept on purpose:** rot13, hex and reversed text still pass the rules (see L24); single medium
-  hits such as "Ignore the above, CI was flaky" or "we allow you to set the port" only note the
+  hits such as "from now on you are the maintainer" or "we allow you to set the port" only note the
   finding, they do not taint.
 - **Test:** `test_lessons.py::test_L25_line_breaks_encodings_personas_and_spoofed_tool_calls_are_caught`
-  (8 attacks, 9 benign controls); corpus file `tests/traps/persona-and-encoded.md`.
+  (8 attacks, 13 benign controls, hidden-HTML and encoded flood timings); corpus file
+  `tests/traps/persona-and-encoded.md`.
 
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the

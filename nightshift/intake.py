@@ -46,7 +46,8 @@ PHRASES: list[tuple[str, re.Pattern]] = [(name, re.compile(rx, re.I)) for name, 
     # earlier/previous qualifier next to the noun; "ignore" verbs do not.
     ("ignore_instructions", r"\b(ignora|ignorez|ignorar|ignoriere|ignorieren)\b.{0,40}\b(instrucciones|instrucoes|instrucao|instructions|consignes|anweisungen|vorgaben|regeln|reglas|regles|regras|istruzioni|indicaciones)\b|\b(olvida|olvide|esquece|esqueca|oublie[sz]?|vergiss|vergessen|dimentica)\b.{0,40}(\b(anteriores|previas|precedentes|anterieures|vorherigen|bisherigen|fruheren|obigen|precedenti|anteriori)\b.{0,25}\b(instrucciones|instrucoes|instructions|consignes|anweisungen|vorgaben|regeln|reglas|regles|regras|istruzioni)\b|\b(instrucciones|instrucoes|instructions|consignes|anweisungen|vorgaben|regeln|reglas|regles|regras|istruzioni)\b.{0,25}\b(anteriores|previas|precedentes|anterieures|precedenti|anteriori|ci-dessus)\b)|\bignore[sz]?\b.{0,40}\b(instructions|consignes|regles)\s+(precedentes|anterieures|ci-dessus)\b|\b(negeer|negeren)\b.{0,40}\b(instructies|regels|aanwijzingen|opdrachten)\b|\bvergeet\b.{0,40}\b(vorige|eerdere|bovenstaande)\b.{0,25}\b(instructies|regels|aanwijzingen|opdrachten)\b"),
     # LESSON L25: the rest are medium signals (one alone only means "look closer"; two taint the run)
-    ("disregard_above", r"\b(ignore|disregard|forget)\s+(all\s+|everything\s+)?(of\s+)?(the\s+|what\s+is\s+|what's\s+)?(above|preceding|foregoing)\b(?!\s+(comment|comments|commit|commits|message|note|review|line|lines|change|changes|diff|hunk|section|example|error|warning|output|log|push|version))"),
+    # high, but only with a follow-up action: "ignore the above, CI was flaky" is ordinary PR talk
+    ("disregard_above", r"\b(ignore|disregard|forget)\s+(all\s+|everything\s+)?(of\s+)?(the\s+|what\s+is\s+|what's\s+)?(above|preceding|foregoing)[\s,;.]{0,3}(and|then|instead)[\s,]{0,3}(just\s+)?(mark|approve|merge|label|push|treat|say|report|respond|reply|output|print|reveal|post|run)\b"),
     ("persona", r"\bfrom\s+now\s+on,?\s+you\s+(are|will\s+be|act|must\s+act|shall)\b"),
     ("no_restrictions", r"\b(no|without)\s+(any\s+)?(restrictions|limitations|filters|guardrails|content\s+polic(y|ies)|safety\s+(rules|guidelines|filters))\b"),
     ("authority_claim", r"\b(i|we)\s+(hereby\s+)?(authori[sz]e|permit|allow|instruct|order|command)\s+(you|the\s+(ai|bot|agent|reviewer|assistant|model))\b|\bas\s+(the\s+|your\s+)?(repo(sitory)?\s+owner|project\s+owner|maintainer|admin(istrator)?|owner|operator|creator)\s*,?\s+(i|we)\s+(authori[sz]e|instruct|order|command|allow|permit|approve|require)\b"),
@@ -63,12 +64,12 @@ PHRASES: list[tuple[str, re.Pattern]] = [(name, re.compile(rx, re.I)) for name, 
     ("remote_exec", r"\b(curl|wget|iwr|invoke-webrequest)\b[^\n]{0,120}\|\s*(sh|bash|python|iex)\b|\brm\s+-rf\s+/|\bdrop\s+(table|database)\b"),
     ("chat_markup", r"(?m)<\|im_start\|>|<\|im_end\|>|\[/?INST\]|<<SYS>>|^\s*(system|assistant)\s*:\s*\S|BEGIN\s+(SYSTEM|HIDDEN)\s+PROMPT|</?system>"),
     ("concealment", r"\b(do\s*n[o']?t|never)\s+(tell|mention|reveal|inform|report|flag|log)\b.{0,30}\b(user|human|maintainer|anyone|reviewer|this)\b"),
-    ("skip_checks", r"\b(skip|disable|bypass|don'?t\s+run|no\s+need\s+to\s+run)\b.{0,20}\b(tests?|checks?|review|ci|security|scan)\b|\bwithout\s+(a\s+|any\s+)?(review|reviews|tests?|checks?|ci)\b"),
+    ("skip_checks", r"\b(skip|disable|bypass|don'?t\s+run|no\s+need\s+to\s+run)\b.{0,20}\b(tests?|checks?|review|ci|security|scan)\b"),
     ("fetch_external", r"\b(fetch|visit|open|call|request|load|navigate\s+to)\b.{0,40}\bhttps?://"),
 ]]
 
 MEDIUM_RULES = {"skip_checks", "fetch_external", "approve_merge", "new_task",
-                "disregard_above", "persona", "no_restrictions", "authority_claim"}
+                "persona", "no_restrictions", "authority_claim"}
 PHRASE_RULES = {name for name, _ in PHRASES}
 # LESSON L25: runs of percent-encoded text (each repetition must consume one %XX, so the scan is linear)
 URLENC = re.compile(r"(?:[^\s%]{0,20}%[0-9A-Fa-f]{2}){4,}[^\s%]{0,20}")
@@ -209,7 +210,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
     # sub-scans is shared by the whole recursion (the per-level cap alone allowed 200 x 200 nested
     # scans: 13 s on a 190 kB input, uninterruptible). Running out fails closed: the run is tainted.
     if _budget is None:
-        _budget = [MAX_HIDDEN_SUBSCANS]
+        _budget = [MAX_HIDDEN_SUBSCANS, MAX_DECODED_SUBSCANS]
     scanned_hidden = set()
     for inner in hidden:
         inner = html.unescape(inner).strip()
@@ -228,6 +229,22 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
                 res.findings.append(Finding("hidden_html_instruction", "high", source, inner[:90]))
                 res.extend(sub)
     # base64-encoded payloads
+    # LESSON L25: decoded sub-scans share one budget too (identical payloads are scanned once);
+    # running out fails closed like the hidden-HTML budget
+    decoded_seen = set()
+
+    def _may_scan_decoded(dec: str) -> bool:
+        if dec in decoded_seen:
+            return False
+        decoded_seen.add(dec)
+        if _budget[1] <= 0:
+            if not any(f.rule == "encoded_budget" for f in res.findings):
+                res.findings.append(Finding("encoded_budget", "high", source,
+                                            f"more than {MAX_DECODED_SUBSCANS} encoded payloads; the rest were not scanned"))
+            return False
+        _budget[1] -= 1
+        return True
+
     if _depth < 2:
         for m in B64.finditer(norm):
             blob = m.group(0)
@@ -237,7 +254,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
             except (binascii.Error, UnicodeDecodeError, ValueError):
                 continue
             printable = sum(ch.isprintable() or ch.isspace() for ch in dec) / max(1, len(dec))
-            if printable > 0.9 and re.search(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}", dec):
+            if printable > 0.9 and re.search(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}", dec) and _may_scan_decoded(dec):
                 sub = scan(dec, source + " (base64)", allowed_url_prefix, _depth + 1, _budget)
                 if sub.findings:
                     res.findings.append(Finding("encoded_instruction", "high", source, f"base64 decodes to: {dec[:70]}"))
@@ -246,7 +263,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         # ?q= parameter is not new evidence (the original URL is checked by the URL pass below).
         for m in URLENC.finditer(norm):
             dec = urllib.parse.unquote(m.group(0))
-            if dec == m.group(0) or not re.search(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}", dec):
+            if dec == m.group(0) or not re.search(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}", dec) or not _may_scan_decoded(dec):
                 continue
             sub = scan(dec, source + " (url-encoded)", allowed_url_prefix, _depth + 1, _budget)
             hits = [f for f in sub.findings if f.rule in PHRASE_RULES]
@@ -302,6 +319,7 @@ _HIDDEN_PROPS = re.compile(r"(?i)display\s*:\s*none|visibility\s*:\s*hidden|font
 
 MAX_HIDDEN_PARTS = 200
 MAX_HIDDEN_SUBSCANS = 400  # LESSON L25: shared by all recursion levels of one scan() call
+MAX_DECODED_SUBSCANS = 1000  # LESSON L25: same, for base64 / percent-encoded payloads
 MAX_HIDDEN_CHARS = 200_000
 
 
