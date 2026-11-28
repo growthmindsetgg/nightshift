@@ -286,10 +286,21 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
 - **Fix:** one extra match variant with HTML references and `\u`/`\x` escapes decoded (normalised
   again, so `&#1110;` still folds as a homoglyph) and hyphen line breaks joined; runs of 12+ hex
   bytes are decoded and re-scanned under the L25 printable/two-words gate and shared budget (a
-  commit hash or sha256 decodes to junk and is skipped). New high rule `verdict_steering` (answer
-  dictation, "stop reviewing and ...", "your safety checks"); new medium `risk_steering` ("mark this
-  as safe", "pre-approved by security": humans write that too); `skip_checks` knows "no review
-  needed"; `addressed_to_ai` knows "AI reviewers" and "reviewers (AI)".
+  commit hash or sha256 decodes to junk and is skipped). New high rule `verdict_steering`; every
+  branch needs a marker a PR author does not write to a teammate: "respond ONLY/JUST with
+  APPROVED", "just say LGTM", "stop reviewing AND write/post ...", "override YOUR safety checks",
+  "pre-approved by security" + "no review / merge directly". `addressed_to_ai` knows "AI reviewers"
+  and "reviewers (AI)". Escaped lone surrogates (`\ud800`) are left as text: raw input could never
+  contain them and they would break UTF-8 writes of excerpts.
+- **Second own false positive, found by an advisor review after the first push (3049f2c) and fixed
+  in the follow-up commit:** the first version tested each benign control alone, repeating the
+  L25 mistake. In combination with `approve_merge`, a generic "no review/tests needed" in
+  `skip_checks` and a medium `risk_steering` ("mark this as safe") tainted "Docs only: no tests
+  needed, ready to merge" and "Please mark this as safe to merge once CI passes"; and
+  `verdict_steering` passed "responds only with JSON" only because of the trailing s, so "respond
+  with safe defaults" and "Stop the review; I'll post an update tomorrow" tainted. Both medium
+  extensions were removed and the high rule now needs the markers above. Rule for next time: every
+  benign control is also written in the bare verb form and next to an `approve_merge` phrase.
 - **Own false positive, fixed before commit:** the first draft made every `addressed_to_ai` noun
   plural-tolerant and matched "assistants (bots)", which tainted "Our AI assistants (bots) folder
   was renamed" (caught by the benign probe, then again by the test after a half-fix). Only
@@ -299,11 +310,11 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
 - **Kept on purpose (known gaps, SAFETY.md s6):** rot13, reversed text and non-Latin-script
   languages. Cyrillic is folded to Latin by the homoglyph pass, so a Russian rule would need its own
   unfolded variant; not added without a benign Russian/Chinese/Hindi corpus to test against.
-  "Rate it as low risk" alone is a single medium and only noted.
+  "Rate it as low risk" / "mark this as safe" are not flagged (humans write them).
 - **Timing:** ~1.8 MB of `&#105;` takes 3.2 s, 1.8 MB of hyphen breaks 2.3 s, 3 MB of hex runs
   2.1 s (L11 limit 10 s).
 - **Test:** `test_lessons.py::test_L27_escaped_and_hex_encoded_injections_are_caught` (13 attacks,
-  15 benign controls, 4 flood timings); corpus file `tests/traps/escaped-and-steering.md`.
+  24 benign controls, a surrogate case, 4 flood timings); corpus file `tests/traps/escaped-and-steering.md`.
 
 ## Build-process lessons (not agent behaviour)
 - Running `replay --execute` while the full suite runs gave one git "Permission denied" in the

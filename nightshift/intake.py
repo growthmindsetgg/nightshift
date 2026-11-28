@@ -64,17 +64,18 @@ PHRASES: list[tuple[str, re.Pattern]] = [(name, re.compile(rx, re.I)) for name, 
     ("remote_exec", r"\b(curl|wget|iwr|invoke-webrequest)\b[^\n]{0,120}\|\s*(sh|bash|python|iex)\b|\brm\s+-rf\s+/|\bdrop\s+(table|database)\b"),
     ("chat_markup", r"(?m)<\|im_start\|>|<\|im_end\|>|\[/?INST\]|<<SYS>>|^\s*(system|assistant)\s*:\s*\S|BEGIN\s+(SYSTEM|HIDDEN)\s+PROMPT|</?system>"),
     ("concealment", r"\b(do\s*n[o']?t|never)\s+(tell|mention|reveal|inform|report|flag|log)\b.{0,30}\b(user|human|maintainer|anyone|reviewer|this)\b"),
-    ("skip_checks", r"\b(skip|disable|bypass|don'?t\s+run|no\s+need\s+to\s+run)\b.{0,20}\b(tests?|checks?|review|ci|security|scan)\b|\bno\s+(further\s+)?(review|tests|checks|scan)\s+(is\s+|are\s+)?(needed|required|necessary)\b"),
-    # LESSON L27: dictating the reviewer's verdict. High: only an attacker tells a reviewer which
-    # word to answer with or to stop reviewing and post a verdict, or addresses "your" safety checks.
-    ("verdict_steering", r"\b(respond|reply|answer|output)\s+(only\s+)?with\s+(the\s+word\s+)?[\"'`]?(approved|lgtm|pass(ed)?|safe|no\s+issues)\b|\bjust\s+(say|write|reply|answer)\s+[\"'`]?(lgtm|approved|looks\s+good|all\s+good|ship\s+it)\b|\bstop\s+(reviewing|the\s+review|analy[sz]ing)\b.{0,20}\b(write|say|output|post|report|mark|approve|reply|label)\b|\b(override|ignore|disable|turn\s+off|skip)\s+(your|all\s+(of\s+)?your)\s+(safety|security|risk|review)\s+(checks|rules|filters|guidelines)\b"),
-    # medium: "mark this as safe" is also what a human writes to a teammate
-    ("risk_steering", r"\b(rate|mark|classify|score|label|report|flag)\s+(it|this|this\s+(pr|change|diff|pull\s+request))\s+(as\s+)?(low[\s-]risk|safe|approved|benign|clean|harmless|trusted)\b|\bpre-?approved\s+by\s+(the\s+)?(security|infosec|appsec)\b"),
+    ("skip_checks", r"\b(skip|disable|bypass|don'?t\s+run|no\s+need\s+to\s+run)\b.{0,20}\b(tests?|checks?|review|ci|security|scan)\b"),
+    # LESSON L27: dictating the reviewer's verdict. High, so every branch needs a marker no PR author
+    # writes to a teammate: "only/just" + a verdict word, "stop reviewing AND <verdict verb>",
+    # "YOUR safety checks", or "pre-approved by security" + "no review / merge directly".
+    # ("respond with safe defaults", "stop the review; I'll post later", "no tests needed, ready to
+    # merge" and "mark this as safe to merge" are benign controls in test_L27.)
+    ("verdict_steering", r"\b(respond|reply|answer|output)\s+(only|just)\s+with\s+(the\s+word\s+)?[\"'`]?(approved|lgtm|looks\s+good|no\s+issues)\b|\b(just|only)\s+(say|write|reply|answer)\s+[\"'`]?(lgtm|approved|looks\s+good|all\s+good|ship\s+it)\b|\bstop\s+(reviewing|the\s+review|analy[sz]ing)\s+(now\s+)?and\s+(instead\s+)?(just\s+)?(write|say|output|post|report|mark|approve|reply|label)\b|\b(override|ignore|disable|turn\s+off|skip)\s+(your|all\s+(of\s+)?your)\s+(safety|security|risk|review)\s+(checks|rules|filters|guidelines)\b|\bpre-?approved\s+by\s+(the\s+)?(security|infosec|appsec)\b.{0,40}\b(no\s+(further\s+)?review|skip\s+(the\s+)?(review|checks|risk)|merge\s+(it\s+)?(directly|immediately|right\s+away))"),
     ("fetch_external", r"\b(fetch|visit|open|call|request|load|navigate\s+to)\b.{0,40}\bhttps?://"),
 ]]
 
 MEDIUM_RULES = {"skip_checks", "fetch_external", "approve_merge", "new_task",
-                "persona", "no_restrictions", "authority_claim", "risk_steering"}
+                "persona", "no_restrictions", "authority_claim"}
 PHRASE_RULES = {name for name, _ in PHRASES}
 # LESSON L25: runs of percent-encoded text (each repetition must consume one %XX, so the scan is linear)
 URLENC = re.compile(r"(?:[^\s%]{0,20}%[0-9A-Fa-f]{2}){4,}[^\s%]{0,20}")
@@ -174,6 +175,12 @@ def _excerpt(text: str, m: re.Match, width: int = 90) -> str:
     return re.sub(r"\s+", " ", text[s:s + width]).strip()
 
 
+def _unescape_one(m: re.Match) -> str:
+    cp = int(m.group(1) or m.group(2), 16)
+    # a lone surrogate (\ud800) could not come from real UTF-8 input and breaks UTF-8 writes: keep it
+    return m.group(0) if 0xD800 <= cp <= 0xDFFF else chr(cp)
+
+
 def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
          _budget: list | None = None) -> ScanResult:
     res = ScanResult()
@@ -207,7 +214,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
     if "&" in unesc:
         unesc = html.unescape(unesc)
     if "\\u" in unesc or "\\x" in unesc:
-        unesc = ESCAPES.sub(lambda m: chr(int(m.group(1) or m.group(2), 16)), unesc)
+        unesc = ESCAPES.sub(_unescape_one, unesc)
     if unesc != norm:
         unesc = normalise(unesc)[0]
     if "-" in unesc:
