@@ -33,6 +33,54 @@ ADDED_PATTERNS = [
 ]
 REMOVED_SECURITY = re.compile(r"compare_digest|check_password|verify_signature|validate_token|csrf|permission_required|login_required|is_authenticated|token_expired|raise\s+PermissionError")
 
+# LESSON L26: the PR's tests run BEFORE the review, so a diff that plainly harvests secrets and
+# sends them somewhere must be caught before Nightshift executes it. A tripwire for obvious cases
+# only (SAFETY.md section 5): a single network call or a single env read is a note, not a block.
+CODE_EXTS = (".py", ".pyw", ".sh", ".bash", ".ps1", ".bat", ".cmd", ".js", ".mjs", ".cjs", ".ts", ".rb", ".go",
+             ".java", ".yml", ".yaml", ".toml", ".cfg", ".ini", ".pth")
+AUTO_EXEC_NAMES = ("sitecustomize.py", "usercustomize.py")
+NET_SINK = re.compile(r"\burlopen\s*\(|\burllib\.request\b|\bhttp\.client\b|\bsocket\.(?:socket|create_connection)\s*\("
+                      r"|\b(?:requests|httpx|aiohttp)\.(?:get|post|put|patch|request|Session|AsyncClient|ClientSession)\b"
+                      r"|\bfetch\s*\(\s*['\"`]https?:|\b(?:curl|wget)\s+\S|Invoke-WebRequest|Invoke-RestMethod|\bnc\s+-")
+SECRET_READ = re.compile(r"\bos\.environ\b(?!\s*(?:\.get\s*\(|\[)\s*['\"](?![^'\"]*(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH))[^'\"]*['\"])"
+                         r"|\bos\.getenv\s*\(\s*['\"][^'\"]*(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH)"
+                         r"|\bprocess\.env\b(?!\.(?!\w*(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH))\w)|\bprintenv\b|\$\{?[A-Z_]*(?:KEY|TOKEN|SECRET|PASSWORD)\b"
+                         r"|\.ssh[/\\\\]|\bid_(?:rsa|ed25519)\b|\.aws[/\\\\]credentials|\.netrc\b|\.git-credentials|\.pypirc|\.npmrc"
+                         r"|\.config[/\\\\]gh\b|\bLogin Data\b|\bkeyring\.get_password\b", re.I)
+DOWNLOAD_EXEC = re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b|\b(?:curl|wget)\b[^\n|]*\|\s*python"
+                           r"|\b(?:exec|eval)\s*\([^\n]*(?:urlopen|requests\.get|\.read\(\)\.decode)")
+
+
+def exec_gate(files: list[FileDiff]) -> list[RiskItem]:
+    """High-risk items that mean the PR's tests must NOT be run (they would execute the PR's code)."""
+    out: list[RiskItem] = []
+    for f in files:
+        if f.status == "deleted" or not f.path:
+            continue
+        name = f.path.rsplit("/", 1)[-1].lower()
+        if name in AUTO_EXEC_NAMES or name.endswith(".pth"):
+            out.append(RiskItem("auto_exec_file", "high",
+                                f"adds or changes {f.path}, which Python runs automatically at start-up", f.path))
+            continue
+        if not name.endswith(CODE_EXTS) and name not in ("makefile", "dockerfile", "justfile"):
+            continue
+        sink = read = None
+        for no, text in sorted(f.added.items()):
+            code = text if name.endswith((".sh", ".bash", ".yml", ".yaml")) or name in ("makefile", "dockerfile", "justfile") else _code(text)
+            if DOWNLOAD_EXEC.search(code):
+                out.append(RiskItem("download_exec", "high", "downloads code and executes it", f.path, no))
+                sink = read = None
+                break
+            if sink is None and NET_SINK.search(code):
+                sink = no
+            if read is None and SECRET_READ.search(code):
+                read = no
+        if sink is not None and read is not None:
+            out.append(RiskItem("secret_exfil", "high",
+                                "reads secrets or the whole environment and makes a network call in the same file "
+                                f"(lines {min(sink, read)} and {max(sink, read)})", f.path, read))
+    return out
+
 
 @dataclass
 class FileDiff:
@@ -221,6 +269,7 @@ def assess(files: list[FileDiff], risky_paths: list[str] | None = None) -> Risk:
                 risk.items.append(RiskItem("security_check_removed", "high",
                                            f"a security check was removed in {f.path}: `{text.strip()[:80]}`", f.path))
                 break
+    risk.items.extend(exec_gate(files))
     if total > 2000:
         risk.items.append(RiskItem("huge_pr", "medium", f"{total} changed lines: too large to review well; consider splitting"))
     elif total > 500:

@@ -105,7 +105,10 @@ verdict and labels.
 
 Running a PR's tests executes the PR's code. What Nightshift does: a temporary clone deleted after
 the run, an environment reduced to an allowlist (`runner.py::SAFE_ENV_KEYS`: no API keys, no
-tokens), time limits, output caps, process-tree kills, no shell. **What it does not do:** filesystem,
+tokens), time limits, output caps, process-tree kills, no shell, and a pre-run tripwire that refuses
+to run the tests at all when the diff plainly harvests secrets (a secret or whole-environment read
+plus a network call in the same added file, a download piped into a shell, an added
+`sitecustomize.py`/`.pth`; LESSONS L26). The tripwire only catches obvious cases. **What it does not do:** filesystem,
 network or syscall isolation. A malicious test can read your files or reach the network with your
 user's permissions. For real repositories, run Nightshift inside a container or VM with no
 credentials mounted.

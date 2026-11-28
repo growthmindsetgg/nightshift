@@ -257,6 +257,24 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   (8 attacks, 13 benign controls, hidden-HTML and encoded flood timings); corpus file
   `tests/traps/persona-and-encoded.md`.
 
+## L26: a PR's tests ran before anything looked at what they do
+- **Found:** design probe by a watchdog session (no live incident).
+- **What:** the step order is run_tests -> review, and the risk rules only ran in review. A PR that
+  adds a test reading `dict(os.environ)` or `~/.ssh/id_rsa` and posting it with `urlopen` would have
+  been executed first and flagged afterwards. The env allowlist (`runner.py::SAFE_ENV_KEYS`) keeps
+  Nightshift's own keys out, but not the user's files.
+- **Fix:** `review.exec_gate()` runs before the tests. It blocks the run (tests `not_run`, labels
+  `needs-human` + `tests-not-run`, no fix push) only on strong signals: a secret/whole-environment
+  read **and** a network call in the same added file, a download piped into a shell or `exec`, or an
+  added `sitecustomize.py` / `usercustomize.py` / `.pth` file. A single network call or a single env
+  read (`os.environ.get("PORT")`, `process.env.NODE_ENV`) is normal code and still runs. The same
+  items appear as high risk in the review. The gate only writes to the trace when it fires, so the
+  committed demo traces are unchanged (4/4 `replay --execute` MATCH).
+- **Kept on purpose:** it is a tripwire for obvious cases, not isolation (SAFETY.md section 5): code
+  split across files, obfuscated, or already on the base branch passes it.
+- **Test:** `test_lessons.py::test_L26_tests_that_harvest_secrets_are_never_run` (9 attacks, 8 benign
+  controls, and an end-to-end PR whose test would drop a marker file if it ever ran).
+
 ## Build-process lessons (not agent behaviour)
 - Shell heredocs turned `\b` in Python source into a backspace character. Regex edits go through the
   Edit tool and are checked with `repr()`; `test_L5_no_control_characters_in_source` guards it.

@@ -484,6 +484,17 @@ class _Run:
 
     def _do_run_tests(self):
         self.step("run_tests")
+        gate = review.exec_gate(self.files)
+        if gate:
+            # LESSON L26: running the tests would execute code that plainly harvests secrets
+            why = "; ".join(f"{i.message} ({i.path})" for i in gate)[:400]
+            self.diag = review.TestDiagnosis("not_run", "not run: the diff looks like it would exfiltrate secrets or run downloaded code")
+            self.rep.tests = f"not_run: {self.diag.summary}"
+            self.verdict = stricter(self.verdict, "needs-human")
+            self.labels.update({"needs-human", "tests-not-run"})
+            self.decide("run_tests", "skipped", "pre-run gate: " + why)
+            self.decide("verdict_floor", "needs-human", "tests not run for safety: " + why)
+            return
         self._ensure_sandbox()
         out = self.call("run_tests", command=self.repo_cfg["command"], timeout_s=self.repo_cfg["timeout_s"])
         self.diag = review.TestDiagnosis(out["status"], out["summary"], out["failures"])
