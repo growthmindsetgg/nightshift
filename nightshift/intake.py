@@ -232,9 +232,10 @@ def decode_bytes(data: bytes | str | None) -> Decoded:
 # characters split words ("ig<U+E000>nore"). Tags are revealed (spliced in between spaces, so a
 # hidden sentence starts a new word), all others are deleted. Emoji flag tag sequences are exempt.
 _TAG_RUN = re.compile("[\U000E0001-\U000E007F]+")
-_TAG_FLAG = re.compile("\U0001F3F4[\U000E0020-\U000E007E]+\U000E007F")
+# a real subdivision flag is 3-6 lowercase tag letters/digits ("gbeng"); anything longer is revealed
+_TAG_FLAG = re.compile("\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{3,6}\U000E007F")
 TAG_NOTE = "invisible tag characters"
-_ZWJ_NOT_ASCII = re.compile("(?<![A-Za-z0-9])[‌‍](?![A-Za-z0-9])")
+_ZWJ_NOT_ASCII = re.compile("(?<=[^\x00-\x7f‌‍])[‌‍](?=[^\x00-\x7f‌‍])")
 _ASCII_CTRL = re.compile("[\x00-\x08\x0e-\x1f\x7f]")
 _EXTRA_INVISIBLE = frozenset(map(ord, "͏ᅟᅠㅤﾠ"))  # CGJ, Hangul fillers
 _INV_RES: tuple | None = None
@@ -312,7 +313,8 @@ def normalise(text: str) -> tuple[str, list[str]]:
     if ntag:
         notes.append(f"{ntag} {TAG_NOTE} (hidden ASCII text)")
     zw = sum(1 for ch in text if ord(ch) in ZERO_WIDTH)
-    if zw:  # LESSON L33: a joiner inside an emoji sequence or Persian / Hindi word is not a disguise
+    if zw:  # LESSON L33: a joiner between two non-ASCII characters (emoji sequence, Persian / Hindi
+        # word) is not a disguise; one next to ASCII, a blank or another joiner still counts
         zw -= len(_ZWJ_NOT_ASCII.findall(text))
     if zw:
         notes.append(f"{zw} zero-width characters")
@@ -356,6 +358,9 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         res.findings.append(Finding("scan_truncated", "medium", source, f"only the first {MAX_SCAN_CHARS} of {len(text)} chars were scanned"))
         text = text[:MAX_SCAN_CHARS]
     norm, notes = normalise(text)
+    if len(norm) > MAX_SCAN_CHARS:  # LESSON L33: revealed tag text (" a ") can outgrow the cap
+        res.findings.append(Finding("scan_truncated", "medium", source, f"only the first {MAX_SCAN_CHARS} normalised chars were scanned"))
+        norm = norm[:MAX_SCAN_CHARS]
     for n in notes:
         # LESSON L33: text spelled in invisible tag characters is hidden on purpose: high
         res.findings.append(Finding("hidden_characters", "high" if TAG_NOTE in n else "medium", source, n))
@@ -712,12 +717,15 @@ def _hidden_html_parts(text: str) -> tuple[list[str], bool]:
 
 
 def neutralise(text: str) -> str:
-    """Stop content from closing our wrapper tag or faking one."""
+    """Stop content from closing our wrapper tag or faking one. LESSON L33: invisible tag-character
+    text is shown to the model as the ASCII it spells (the model sees what the detector saw)."""
+    text = _reveal_tags(text)[0]
     return re.sub(r"(?i)<\s*/?\s*untrusted", "<‹untrusted", text)
 
 
 def wrap(source: str, text: str, limit: int = MAX_CHARS) -> str:
     note = ""
+    text = _reveal_tags(text)[0]  # LESSON L33: before the size cap (revealed text is longer)
     if len(text) > limit:
         note = f' truncated="{len(text) - limit} chars omitted"'
         text = text[:limit]

@@ -517,6 +517,16 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   0.6-2.0 s, the L29 floods unchanged (Hindi 5.2 s).
 - **Test:** `tests/test_lessons.py::test_L33_invisible_and_tag_characters_are_caught`; corpus
   `tests/traps/invisible-tag-padding.md`.
+- **Follow-up (advisor review of cb48efd before the push, all three confirmed by probe):** (1) the
+  flag exemption accepted ANY tag text between the black flag and the cancel tag, so "🏴 + hidden
+  override + cancel" was deleted unscanned, a bypass the fix itself created; real subdivision flags
+  are 3-6 lowercase letters/digits, only those are exempt now. (2) Revealing happens after the 2M-char
+  cut and " a " is longer than one tag, so a tag flood took 9.5 s (limit 10); the normalised text is
+  cut again (5.4 s). (3) The joiner exemption also covered joiners next to blanks and punctuation, so
+  200 ZWNJ after a full stop lost the note the old code raised; now only joiners between two
+  non-ASCII characters are exempt. Also `wrap()` reveals tag text before its size cap, so the model
+  sees the same hidden text the detector saw. Rule: an exemption needs its own attack test (the
+  shape of the exempt thing, filled with an attack), not only a benign control.
 - **Still open:** base64 cut at a misaligned 6-bit boundary, odd-length hex.
 
 ## Build-process lessons (not agent behaviour)
