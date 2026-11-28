@@ -447,10 +447,15 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   100k decoded characters only the most text-like UTF-16 reading is kept (not for short payloads:
   the score misjudges CJK punctuation and missed short Chinese/Japanese attacks in the first try);
   stripping and the script check are regexes; stripped / UTF-16 candidates skip the printable
-  loop. Now about 4.3 s (pre-L31 a cap-size UTF-8 flood took 3.5 s). New fail-closed budget of 2M
-  decoded characters per scan (`MAX_DECODED_CHARS`); the payload budget is now charged per
-  scanned candidate, not per payload, so many benign encoded text payloads reach it a little sooner.
-  Known limit: a UTF-16 payload over 100k characters is scanned in one alignment only.
+  loop. New fail-closed budget of 2M decoded characters per scan (`MAX_DECODED_CHARS`); the
+  payload budget is now charged per scanned candidate, not per payload, so many benign encoded
+  text payloads reach it a little sooner. A second advisor pass found the same double scan through
+  strict + stripped copies: one zero-width or control character in a cap-size UTF-8 near-miss gave
+  6.6 s -> above `ALL_READINGS_MAX_CHARS` (100k) the stripped / UTF-16 copies are skipped when the
+  strict reading was scanned. Worst floods now 4-5 s (pre-L31 a cap-size UTF-8 flood took 3.5 s).
+  Known limits: above 100k decoded characters only one reading is scanned (one UTF-16 alignment,
+  chosen by a text-likeness score an attacker can steer with filler; control characters inside
+  words of a strict-scanned payload are not stripped).
 - **Pre-existing, unchanged:** "Do not forget the previous instructions in CONTRIBUTING." taints in
   plain text (the negation guard covers "don't forget the instructions", not this wording).
 - **Still open (SAFETY.md s6):** padding with other characters (private-use code points), UTF-16 in

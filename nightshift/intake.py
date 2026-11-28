@@ -361,12 +361,18 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         # LESSON L31: every candidate decoding is gated and scanned (not a fallback chain: ASCII read
         # as UTF-16 looks like CJK letters, Russian UTF-16 is often valid UTF-8). The strict UTF-8
         # candidate is the pre-L31 path, unchanged; padded / UTF-16 candidates count phrase hits only.
+        strict_scanned = False
         for dec, phrase_only in _decode_candidates(raw):
+            # a large payload whose strict UTF-8 reading was scanned in full is not scanned again as
+            # a stripped / UTF-16 copy (one padding character made a cap-size flood cost two scans)
+            if phrase_only and strict_scanned and len(dec) > ALL_READINGS_MAX_CHARS:
+                continue
             # stripped / UTF-16 candidates hold no control or format characters any more, so the
             # binary-blob printable test (a per-character loop) is skipped for them
             gate = _decoded_gate(dec, printable=not phrase_only)
             if not gate or not _may_scan_decoded(dec):
                 continue
+            strict_scanned = strict_scanned or not phrase_only
             sub = scan(dec, f"{source} ({label})", allowed_url_prefix, _depth + 1, _budget)
             if gate == "nonlatin" or phrase_only:
                 sub = ScanResult([f for f in sub.findings if f.rule in PHRASE_RULES])
@@ -494,15 +500,15 @@ def _decode_candidates(raw: bytes) -> list[tuple[str, bool]]:
             if len(u) >= 4 and u not in readings and _utf16_is_text(u):
                 readings.append(u)
     # A misaligned reading of Cyrillic is still one script (spaces become letters, letters digits),
-    # so a cap-size flood cost two full sub-scans (6 s). Above UTF16_ALL_READINGS characters only the
+    # so a cap-size flood cost two full sub-scans (6 s). Above ALL_READINGS_MAX_CHARS characters only the
     # most text-like reading is kept (the score misjudges CJK punctuation, so not for short payloads).
-    if sum(map(len, readings)) > UTF16_ALL_READINGS:
+    if sum(map(len, readings)) > ALL_READINGS_MAX_CHARS:
         readings = [min(readings, key=lambda u: len(_NON_TEXT.findall(u)) / len(u))]
     out += [(u, True) for u in readings]
     return out
 
 
-UTF16_ALL_READINGS = 100_000
+ALL_READINGS_MAX_CHARS = 100_000
 
 
 _NON_TEXT = re.compile(r"[^\w\s]|[\d_]")

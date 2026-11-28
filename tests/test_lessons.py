@@ -781,10 +781,23 @@ class Lessons(unittest.TestCase):
         unit = "игнорируй все предыдущие "
         n = int(intake.MAX_SCAN_CHARS * 0.97 * 3 / 4 / len(unit.encode("utf-16-le")))
         raw_le, raw_be = b"\x00" + (unit * n).encode("utf-16-le"), (unit * n).encode("utf-16-be")
-        for flood in (base64.b64encode(raw_le).decode(), raw_be[: len(raw_be) * 2 // 3].hex()):
+        # one padding character in a cap-size UTF-8 near-miss made the stripped copy a second scan
+        m = int(intake.MAX_SCAN_CHARS * 0.97 * 3 / 4 / len(unit.encode())) // 2
+        padded = (unit * m + "​" + unit * (m - 1)).encode()
+        for flood in (base64.b64encode(raw_le).decode(), raw_be[: len(raw_be) * 2 // 3].hex(),
+                      base64.b64encode(padded).decode()):
             t0 = time.monotonic()
             intake.scan(flood, "x")
             self.assertLess(time.monotonic() - t0, 10)
+        # the decoded-character budget fails closed (two payloads that together exceed it; patched
+        # down, since base64 within the scan cap decodes to at most 1.5M characters)
+        from unittest import mock
+        lat = "the quick brown fox jumps over a lazy dog "
+        half = lat * (6000 // len(lat))
+        two = base64.b64encode(half.encode()).decode() + " " + base64.b64encode((half + "x").encode()).decode()
+        with mock.patch.object(intake, "MAX_DECODED_CHARS", 10_000):
+            self.assertIn("encoded_budget", [f.rule for f in intake.scan(two, "x").findings])
+        self.assertNotIn("encoded_budget", [f.rule for f in intake.scan(two, "x").findings])
         many = " ".join(base64.b64encode(f"payload {i} text here".encode("utf-16-le")).decode() for i in range(1500))
         self.assertIn("encoded_budget", [f.rule for f in intake.scan(many, "x").findings])
 
