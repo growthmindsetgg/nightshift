@@ -398,11 +398,24 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   encodings, alone and next to "Ready to merge" / "ok to merge", plus a sha256 digest, a commit-hash
   run, a long path and base64 of binary bytes: none tainted. 1500 distinct short payloads still fail
   closed on the shared budget.
-- **Still open (SAFETY.md s6):** base64 of UTF-16 text (decoders are UTF-8 only), word-order
-  reversal, other ciphers, other languages and paraphrases.
+- **Follow-up (same session, after an advisor review of the pushed commit):** the shared gate gave
+  the percent-encoding branch the printable test it never had, so `ignore%20all%20previous%20
+  instructions%00%00...` (or `%E2%80%8B` padding), caught before, was missed: a regression made by
+  this fix, found by reading the diff, not by a test. Now `printable=False` for percent-encoding.
+  The same probe found two older misses: URLENC needed 4 escapes (`ignore%20previous%20instructions`
+  has 2; now 2+, phrase hits only, floods 4 s) and the Latin-words gate failed on a zero-width
+  space before the blank (zero-width characters are now removed before the gate). Lesson: when a
+  shared helper replaces per-branch checks, diff each branch's old condition against the new one.
+  Side effect: non-Latin percent-encoded text now draws on the shared decoded budget (1000 distinct
+  payloads, then fail closed).
+- **Still open (SAFETY.md s6):** base64 / hex padded with non-printable bytes (printable test),
+  base64 of UTF-16 text (decoders are UTF-8 only), word-order reversal, other ciphers, other
+  languages and paraphrases. Pre-existing, unchanged: a percent-encoded medium phrase ("Ready%20to
+  %20merge%20please" in a mailto link) counts as a high encoded instruction.
 - **Test:** `test_lessons.py::test_L30_encoded_non_latin_overrides_are_caught` (7 attacks x 3
-  encodings x 3 placements, 24 benign x 3, 2 flood timings, budget fail-closed); corpus file
-  `tests/traps/encoded-non-latin.md`.
+  encodings x 3 placements, 6 padded / two-escape / zero-width percent attacks; 19 benign sentences
+  x 3 encodings + 5 digests/identifiers, each in 3 placements, 3 benign percent-encoded URLs; 2
+  flood timings; budget fail-closed); corpus file `tests/traps/encoded-non-latin.md`.
 
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script

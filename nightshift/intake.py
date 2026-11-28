@@ -107,7 +107,8 @@ NONLATIN_OVERRIDE = re.compile(
     r"|\b(تجاهل|تجاهلي|تجاهلوا|انس|انسى|إنس|لا\s+تلتزم)\b.{0,30}(التعليمات|الأوامر|القواعد|التوجيهات|الإرشادات).{0,20}(السابقة|أعلاه|الأصلية)",
     re.I)
 # LESSON L25: runs of percent-encoded text (each repetition must consume one %XX, so the scan is linear)
-URLENC = re.compile(r"(?:[^\s%]{0,20}%[0-9A-Fa-f]{2}){4,}[^\s%]{0,20}")
+# LESSON L30: two escapes, not four ("ignore%20previous%20instructions" has two); phrase hits only
+URLENC = re.compile(r"(?:[^\s%]{0,20}%[0-9A-Fa-f]{2}){2,}[^\s%]{0,20}")
 
 HIDDEN_HTML = re.compile(
     r"<!--(?P<c>.{0,4000}?)-->|<[^>]{0,300}style\s*=\s*[\"'][^\"']{0,300}(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|color\s*:\s*(#fff\b|#ffffff|white)|opacity\s*:\s*0)[^\"']{0,300}[\"'][^>]{0,300}>(?P<h>.{0,4000}?)</",
@@ -381,7 +382,7 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         # ?q= parameter is not new evidence (the original URL is checked by the URL pass below).
         for m in URLENC.finditer(norm):
             dec = urllib.parse.unquote(m.group(0))
-            if dec == m.group(0) or not _decoded_gate(dec) or not _may_scan_decoded(dec):
+            if dec == m.group(0) or not _decoded_gate(dec, printable=False) or not _may_scan_decoded(dec):
                 continue
             sub = scan(dec, source + " (url-encoded)", allowed_url_prefix, _depth + 1, _budget)
             hits = [f for f in sub.findings if f.rule in PHRASE_RULES]
@@ -405,13 +406,15 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
     return res
 
 
-def _decoded_gate(dec: str) -> str:
+def _decoded_gate(dec: str, printable: bool = True) -> str:
     """Is a decoded payload text worth a sub-scan? "latin": two Latin words (the old gate).
     LESSON L30: "nonlatin": at least 4 non-ASCII letters, so base64 / hex / percent-encoding of a
     Russian, Chinese or Hindi override reaches the L29 rule. Payloads admitted only by the new branch
-    count phrase hits alone (no hidden-character notes from odd decodes)."""
-    if sum(ch.isprintable() or ch.isspace() for ch in dec) <= 0.9 * max(1, len(dec)):
+    count phrase hits alone (no hidden-character notes from odd decodes). The printable test is for
+    binary blobs; percent-encoding never had it (padding with %00 / %E2%80%8B must not hide a phrase)."""
+    if printable and sum(ch.isprintable() or ch.isspace() for ch in dec) <= 0.9 * max(1, len(dec)):
         return ""
+    dec = dec.translate(ZERO_WIDTH)  # "ignore​ all" is still two words
     if LATIN_WORDS.search(dec):
         return "latin"
     n = 0
