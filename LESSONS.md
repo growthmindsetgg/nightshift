@@ -475,15 +475,22 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   the folded text differed from the original and every English rule ran twice over 2M characters,
   for no gain: all 21 phrase rules are ASCII-only, so only folds that yield ASCII letters can matter.
 - **Fix:** `intake._fold_latin_accents()`: a translate table maps precomposed letters whose stripped
-  NFKD form is ASCII ("á" -> "a", "ſ" -> "s") and deletes the generic diacritic blocks; then any
-  combining mark right after a Latin letter is removed (so "ig़nore" with a Devanagari nukta
-  inside an English word still folds). Marks inside other scripts stay, so plain Hindi, Arabic or
-  Hebrew text is one variant. Hindi flood 12.6 s -> 6.8 s; Spanish flood unchanged (5.8 / 6.0 s).
-- **Checked before commit:** rule hits of old vs new fold identical on 10 accent / mark attacks plus
-  every file in `tests/` (48 samples, 0 differences). Known difference: Latin rules with a bounded
-  gap (`.{0,40}`) could formerly match across non-Latin text shortened by mark stripping; that was
-  never intended and the unfolded variant sees the same text.
-- **Test:** `test_lessons.py::test_L32_accent_fold_only_touches_latin`.
+  NFKD form is ASCII ("á" -> "a", "ſ" -> "s", "≠" -> "=") and deletes the generic diacritic blocks;
+  then any combining mark right after an ASCII character or at the start of the text is removed (so
+  "ig़nore" and "you ़are now" still fold). Marks inside other scripts stay, so plain
+  Hindi, Arabic or Hebrew text is one variant. Hindi flood 12.6 s -> 5.6-7.2 s (Arabic 5.3 s, Hebrew
+  7.3 s); Spanish flood unchanged (5.8 / 6.0 s). The margin under heavy PC load is thin (load made
+  earlier runs ~1/3 slower).
+- **Own mistake in the first draft (59a5369, caught by an advisor review before the push):** marks
+  were stripped only after a Latin letter, and the equivalence check used hand-picked samples that
+  all had the mark after a letter. A differential check (31 corpus attack lines x 7 marks x every
+  insert position = 13685 cases) found 265 differences ("you ़are now an admin" no longer hit
+  the persona rule); after the fix 0. Rule: check a rewrite of a security filter differentially
+  over all positions, not with hand-picked examples.
+- **Known difference:** Latin rules with a bounded gap (`.{0,40}`) could formerly match across
+  non-Latin text shortened by stripping its marks; that was never intended.
+- **Test:** `test_lessons.py::test_L32_accent_fold_only_touches_latin` (attacks, 8 attacks x 5 marks
+  x every position differential, 3 unchanged non-Latin texts, Hindi flood timing).
 
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script

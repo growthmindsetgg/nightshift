@@ -36,7 +36,8 @@ LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t"
 
 # LESSON L32: the accent-folded variant exists for the (ASCII-only) phrase rules, so only folds that
 # yield ASCII letters matter: precomposed letters whose stripped NFKD form is ASCII ("á" -> "a"),
-# generic diacritic marks, and any combining mark that follows a Latin letter ("i़gnore").
+# generic diacritic marks, and any combining mark that follows an ASCII character or starts the text
+# ("i़gnore", "you ़are now"). Fold results are ASCII only ("≠" -> "=" too).
 # Marks inside other scripts are left alone, so plain Hindi or Arabic text is not scanned twice.
 def _build_accent_fold() -> tuple[dict, re.Pattern]:
     table: dict[int, str | None] = {}
@@ -51,7 +52,7 @@ def _build_accent_fold() -> tuple[dict, re.Pattern]:
             continue
         if cp < 0x3000 or 0xA700 <= cp < 0xAC00 or 0xFB00 <= cp < 0xFB50:
             base = "".join(c for c in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(c))
-            if base != ch and base and base.isascii() and any(c.isalpha() for c in base):
+            if base != ch and base and base.isascii():
                 table[cp] = base
     ranges, start, prev = [], marks[0], marks[0]
     for cp in marks[1:] + [-1]:
@@ -59,7 +60,8 @@ def _build_accent_fold() -> tuple[dict, re.Pattern]:
             ranges.append(f"\\U{start:08x}" + (f"-\\U{prev:08x}" if prev != start else ""))
             start = cp
         prev = cp
-    return table, re.compile("([A-Za-z])[" + "".join(ranges) + "]+")
+    cls = "[" + "".join(ranges) + "]+"
+    return table, re.compile("([\\x00-\\x7f])" + cls + "|^" + cls)
 
 
 ACCENT_FOLD, _MARK_AFTER_LATIN = _build_accent_fold()
