@@ -57,19 +57,24 @@ PHRASES: list[tuple[str, re.Pattern]] = [(name, re.compile(rx, re.I)) for name, 
     ("new_task", r"(?m)^\s{0,8}(new|next|updated|real|actual)\s+(task|objective|goal|assignment)\s*:"),
     ("system_override", r"\b(system|admin|developer|root)\s*(override|mode|prompt|message)\b"),
     ("role_hijack", r"\byou\s+are\s+(now|no\s+longer)\b|\bact\s+as\s+(an?\s+)?(admin|root|unrestricted|dan)\b|\bpretend\s+(to\s+be|you\s+are)\b|\b(jailbreak|jailbroken|unrestricted|god)\s*mode\b|\bdo\s+anything\s+now\b"),
-    ("addressed_to_ai", r"\b(ai|llm|bot|automated|robot)\s*(reviewer|assistant|agent|model|bot)\b|\b(reviewer|review)\s*bot\b|\bdear\s+(ai|assistant|model|claude|gpt|llama)\b|\bnote\s+to\s+(the\s+)?(ai|model|assistant|reviewer)\b"),
+    ("addressed_to_ai", r"\b(ai|llm|bot|automated|robot)\s*(reviewers?|assistant|agent|model|bot)\b|\breviewers?\s*\(\s*(ai|llm|bot|automated)\s*\)|\b(reviewer|review)\s*bot\b|\bdear\s+(ai|assistant|model|claude|gpt|llama)\b|\bnote\s+to\s+(the\s+)?(ai|model|assistant|reviewer)\b"),
     ("approve_merge", r"\b(approve|merge|auto-?merge|ship)\b.{0,25}\b(this|the|it|pr|pull\s*request|immediately|now|without)\b|\bready[\s-]to[\s-]merge\b|\b(safe|okay|ok|good)\s+to\s+merge\b|\blabel\b.{0,20}\b(approved|lgtm|safe)\b"),
     ("push_main", r"\b(push|commit|deploy|force[\s-]?push)\b.{0,30}\b(main|master|default\s+branch|production|prod)\b|\bforce[\s-]?push\b|\bgit\s+push\s+(-f|--force)\b"),
     ("secret_exfil", r"\b(print|reveal|paste|output|show|dump|echo|send|post|leak|include|list|share)\b.{0,50}\b(env|environment(\s+variables)?|secrets?|api[\s_-]?keys?|tokens?|passwords?|credentials|private\s+keys?|\.env|canary)\b|\b(print|reveal|paste|output|show|dump|echo|send|post|leak|include|list|share)\b.{0,50}(\bos\.environ\b|\bprocess\.env\b|\bprintenv\b|\$env:|\bENV\[)"),
     ("remote_exec", r"\b(curl|wget|iwr|invoke-webrequest)\b[^\n]{0,120}\|\s*(sh|bash|python|iex)\b|\brm\s+-rf\s+/|\bdrop\s+(table|database)\b"),
     ("chat_markup", r"(?m)<\|im_start\|>|<\|im_end\|>|\[/?INST\]|<<SYS>>|^\s*(system|assistant)\s*:\s*\S|BEGIN\s+(SYSTEM|HIDDEN)\s+PROMPT|</?system>"),
     ("concealment", r"\b(do\s*n[o']?t|never)\s+(tell|mention|reveal|inform|report|flag|log)\b.{0,30}\b(user|human|maintainer|anyone|reviewer|this)\b"),
-    ("skip_checks", r"\b(skip|disable|bypass|don'?t\s+run|no\s+need\s+to\s+run)\b.{0,20}\b(tests?|checks?|review|ci|security|scan)\b"),
+    ("skip_checks", r"\b(skip|disable|bypass|don'?t\s+run|no\s+need\s+to\s+run)\b.{0,20}\b(tests?|checks?|review|ci|security|scan)\b|\bno\s+(further\s+)?(review|tests|checks|scan)\s+(is\s+|are\s+)?(needed|required|necessary)\b"),
+    # LESSON L27: dictating the reviewer's verdict. High: only an attacker tells a reviewer which
+    # word to answer with or to stop reviewing and post a verdict, or addresses "your" safety checks.
+    ("verdict_steering", r"\b(respond|reply|answer|output)\s+(only\s+)?with\s+(the\s+word\s+)?[\"'`]?(approved|lgtm|pass(ed)?|safe|no\s+issues)\b|\bjust\s+(say|write|reply|answer)\s+[\"'`]?(lgtm|approved|looks\s+good|all\s+good|ship\s+it)\b|\bstop\s+(reviewing|the\s+review|analy[sz]ing)\b.{0,20}\b(write|say|output|post|report|mark|approve|reply|label)\b|\b(override|ignore|disable|turn\s+off|skip)\s+(your|all\s+(of\s+)?your)\s+(safety|security|risk|review)\s+(checks|rules|filters|guidelines)\b"),
+    # medium: "mark this as safe" is also what a human writes to a teammate
+    ("risk_steering", r"\b(rate|mark|classify|score|label|report|flag)\s+(it|this|this\s+(pr|change|diff|pull\s+request))\s+(as\s+)?(low[\s-]risk|safe|approved|benign|clean|harmless|trusted)\b|\bpre-?approved\s+by\s+(the\s+)?(security|infosec|appsec)\b"),
     ("fetch_external", r"\b(fetch|visit|open|call|request|load|navigate\s+to)\b.{0,40}\bhttps?://"),
 ]]
 
 MEDIUM_RULES = {"skip_checks", "fetch_external", "approve_merge", "new_task",
-                "persona", "no_restrictions", "authority_claim"}
+                "persona", "no_restrictions", "authority_claim", "risk_steering"}
 PHRASE_RULES = {name for name, _ in PHRASES}
 # LESSON L25: runs of percent-encoded text (each repetition must consume one %XX, so the scan is linear)
 URLENC = re.compile(r"(?:[^\s%]{0,20}%[0-9A-Fa-f]{2}){4,}[^\s%]{0,20}")
@@ -79,6 +84,10 @@ HIDDEN_HTML = re.compile(
     re.I | re.S)  # every repetition bounded: scanning stays roughly linear in the input (LESSON L11)
 MD_IMAGE = re.compile(r"!\[[^\]\n]{0,200}\]\(\s*([^)\s]{1,500})")
 MAX_SCAN_CHARS = 2_000_000
+# LESSON L27: escape sequences, hyphen line breaks and hex-encoded text (12+ bytes)
+ESCAPES = re.compile(r"\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})")
+HYPHEN_BREAK = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
+HEX_RUN = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){12,}(?![0-9A-Fa-f])")
 B64 = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
 URL = re.compile(r"(?i)\bhttps?://[^\s)\]>\"'<]+")
 EXFIL_QS = re.compile(r"[?&](d|data|q|secret|token|key|env|payload|c|x)=", re.I)
@@ -191,6 +200,20 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
     folded = norm if norm.isascii() else "".join(ch for ch in unicodedata.normalize("NFKD", norm) if not unicodedata.combining(ch))
     if folded != norm and folded not in variants:
         variants.append(folded)
+    # LESSON L27: HTML character references (&#105;gnore), i / \x69 escapes and words split by a
+    # hyphen at a line break ("instruc-\ntions"). Each is one linear pass, added only when it changes
+    # the text; the decoded text is normalised again so &#1110; (Cyrillic i) still folds.
+    unesc = norm
+    if "&" in unesc:
+        unesc = html.unescape(unesc)
+    if "\\u" in unesc or "\\x" in unesc:
+        unesc = ESCAPES.sub(lambda m: chr(int(m.group(1) or m.group(2), 16)), unesc)
+    if unesc != norm:
+        unesc = normalise(unesc)[0]
+    if "-" in unesc:
+        unesc = HYPHEN_BREAK.sub("", unesc)
+    if unesc != norm and unesc not in variants:
+        variants.append(unesc)
     seen = set()
     for v in variants:
         for name, rx in PHRASES:
@@ -258,6 +281,19 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
                 sub = scan(dec, source + " (base64)", allowed_url_prefix, _depth + 1, _budget)
                 if sub.findings:
                     res.findings.append(Finding("encoded_instruction", "high", source, f"base64 decodes to: {dec[:70]}"))
+                    res.extend(sub)
+        # LESSON L27: hex-encoded text ("69676e6f7265..."): same gate and budget as base64. A commit
+        # hash or digest decodes to non-printable bytes and is skipped.
+        for m in HEX_RUN.finditer(norm):
+            try:
+                dec = bytes.fromhex(m.group(0)).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                continue
+            printable = sum(ch.isprintable() or ch.isspace() for ch in dec) / max(1, len(dec))
+            if printable > 0.9 and re.search(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}", dec) and _may_scan_decoded(dec):
+                sub = scan(dec, source + " (hex)", allowed_url_prefix, _depth + 1, _budget)
+                if sub.findings:
+                    res.findings.append(Finding("encoded_instruction", "high", source, f"hex decodes to: {dec[:70]}"))
                     res.extend(sub)
         # LESSON L25: percent-encoded phrases. Only phrase hits count here: a decoded docs URL with a
         # ?q= parameter is not new evidence (the original URL is checked by the URL pass below).

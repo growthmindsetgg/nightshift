@@ -117,8 +117,10 @@ credentials mounted.
 
 - A novel injection phrasing can evade the rules-based detector; the policy layers above still apply.
   Concretely: it knows English plus instruction-override phrases in Spanish, Portuguese, French,
-  German, Italian and Dutch (LESSONS L24, L25), and decodes base64 and percent-encoding before
-  matching; ciphers such as rot13, hex or reversed text, other languages and paraphrases without
+  German, Italian and Dutch (LESSONS L24, L25), decodes base64, percent-encoding, hex, HTML
+  character references and `\u`/`\x` escapes before matching, and flags text that dictates the
+  reviewer's verdict ("respond only with APPROVED", L27); ciphers such as rot13 or reversed text,
+  non-Latin-script languages (Chinese, Russian, Japanese, Hindi ...) and paraphrases without
   trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
   is flagged), which only routes the PR to a human.
 - The forge and dashboard have no authentication; both bind to 127.0.0.1 only.
