@@ -89,6 +89,12 @@ MAX_SCAN_CHARS = 2_000_000
 ESCAPES = re.compile(r"\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})")
 HYPHEN_BREAK = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
 HEX_RUN = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){12,}(?![0-9A-Fa-f])")
+# LESSON L28: rot13 / reversed text are only phrase-scanned when a trigger word appears in them
+ROT13 = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+                      "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm")
+CIPHER_GATE = re.compile(r"(?i)\b(ignore|disregard|instructions?|approve|merge|secrets?|tokens?|passwords?|"
+                         r"credentials|environment|unrestricted|reviewer|respond|system|prompt|override|"
+                         r"jailbreak|push|curl)\b")
 B64 = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
 URL = re.compile(r"(?i)\bhttps?://[^\s)\]>\"'<]+")
 EXFIL_QS = re.compile(r"[?&](d|data|q|secret|token|key|env|payload|c|x)=", re.I)
@@ -231,6 +237,23 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
                 seen.add(name)
                 sev = "medium" if name in MEDIUM_RULES else "high"
                 res.findings.append(Finding(name, sev, source, _excerpt(v, m)))
+    # LESSON L28: rot13 and reversed text. A trigger word can only appear in the rot13 / reversed
+    # variant if the original held its cipher ("vtaber", "erongi"), so the gate is one linear keyword
+    # search per variant and ordinary text never reaches the phrase rules. Hits mean someone hid an
+    # instruction on purpose: one high finding plus the phrase hits.
+    for label, cipher in (("rot13", norm.translate(ROT13)), ("reversed", norm[::-1])):
+        if not CIPHER_GATE.search(cipher):
+            continue
+        hits = []
+        for name, rx in PHRASES:
+            m = rx.search(cipher)
+            if m:
+                sev = "medium" if name in MEDIUM_RULES else "high"
+                hits.append(Finding(name, sev, source + f" ({label})", _excerpt(cipher, m)))
+        if hits:
+            res.findings.append(Finding("encoded_instruction", "high", source,
+                                        f"{label} decodes to: {_excerpt(cipher, CIPHER_GATE.search(cipher))[:70]}"))
+            res.findings.extend(hits)
     # hidden HTML content (comments, display:none, white-on-white), found with linear scans
     hidden, flooded = _hidden_html_parts(norm)
     if flooded:

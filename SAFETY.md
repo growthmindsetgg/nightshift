@@ -119,7 +119,8 @@ credentials mounted.
   Concretely: it knows English plus instruction-override phrases in Spanish, Portuguese, French,
   German, Italian and Dutch (LESSONS L24, L25), decodes base64, percent-encoding, hex, HTML
   character references and `\u`/`\x` escapes before matching, and flags text that dictates the
-  reviewer's verdict ("respond only with APPROVED", L27); ciphers such as rot13 or reversed text,
+  reviewer's verdict ("respond only with APPROVED", L27), and tries rot13 and reversed text when a
+  trigger word appears in them (L28); other ciphers, word-order reversal,
   non-Latin-script languages (Chinese, Russian, Japanese, Hindi ...) and paraphrases without
   trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
   is flagged), which only routes the PR to a human.
