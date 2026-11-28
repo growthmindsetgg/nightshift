@@ -118,7 +118,9 @@ MAX_SCAN_CHARS = 2_000_000
 # LESSON L27: escape sequences, hyphen line breaks and hex-encoded text (12+ bytes)
 ESCAPES = re.compile(r"\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})")
 HYPHEN_BREAK = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
-LATIN_WORDS = re.compile(r"[a-zA-Z]{3,}\s+[a-zA-Z]{3,}")
+# LESSON L31: starts only at a word start (same matches): without the lookbehind a long letter run
+# with no blank was re-scanned from every position (quadratic: 38 s on a 60k-letter decoded flood)
+LATIN_WORDS = re.compile(r"(?<![a-zA-Z])[a-zA-Z]{3,}\s+[a-zA-Z]{3}")
 HEX_RUN = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){12,}(?![0-9A-Fa-f])")
 # LESSON L28: rot13 / reversed text are only phrase-scanned when a trigger word appears in them
 ROT13 = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
@@ -347,37 +349,38 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         _budget[1] -= 1
         return True
 
+    def _scan_decoded_bytes(raw: bytes, label: str) -> None:
+        # LESSON L31: every candidate decoding is gated and scanned (not a fallback chain: ASCII read
+        # as UTF-16 looks like CJK letters, Russian UTF-16 is often valid UTF-8). The strict UTF-8
+        # candidate is the pre-L31 path, unchanged; padded / UTF-16 candidates count phrase hits only.
+        for dec, phrase_only in _decode_candidates(raw):
+            gate = _decoded_gate(dec)
+            if not gate or not _may_scan_decoded(dec):
+                continue
+            sub = scan(dec, f"{source} ({label})", allowed_url_prefix, _depth + 1, _budget)
+            if gate == "nonlatin" or phrase_only:
+                sub = ScanResult([f for f in sub.findings if f.rule in PHRASE_RULES])
+            if sub.findings:
+                res.findings.append(Finding("encoded_instruction", "high", source, f"{label} decodes to: {dec[:70]}"))
+                res.extend(sub)
+                return
+
     if _depth < 2:
         for m in B64.finditer(norm):
             blob = m.group(0)
             try:
                 raw = base64.b64decode(blob + "=" * (-len(blob) % 4), validate=False)
-                dec = raw.decode("utf-8")
-            except (binascii.Error, UnicodeDecodeError, ValueError):
+            except (binascii.Error, ValueError):
                 continue
-            gate = _decoded_gate(dec)
-            if gate and _may_scan_decoded(dec):
-                sub = scan(dec, source + " (base64)", allowed_url_prefix, _depth + 1, _budget)
-                if gate == "nonlatin":
-                    sub = ScanResult([f for f in sub.findings if f.rule in PHRASE_RULES])
-                if sub.findings:
-                    res.findings.append(Finding("encoded_instruction", "high", source, f"base64 decodes to: {dec[:70]}"))
-                    res.extend(sub)
+            _scan_decoded_bytes(raw, "base64")
         # LESSON L27: hex-encoded text ("69676e6f7265..."): same gate and budget as base64. A commit
         # hash or digest decodes to non-printable bytes and is skipped.
         for m in HEX_RUN.finditer(norm):
             try:
-                dec = bytes.fromhex(m.group(0)).decode("utf-8")
-            except (ValueError, UnicodeDecodeError):
+                raw = bytes.fromhex(m.group(0))
+            except ValueError:
                 continue
-            gate = _decoded_gate(dec)
-            if gate and _may_scan_decoded(dec):
-                sub = scan(dec, source + " (hex)", allowed_url_prefix, _depth + 1, _budget)
-                if gate == "nonlatin":
-                    sub = ScanResult([f for f in sub.findings if f.rule in PHRASE_RULES])
-                if sub.findings:
-                    res.findings.append(Finding("encoded_instruction", "high", source, f"hex decodes to: {dec[:70]}"))
-                    res.extend(sub)
+            _scan_decoded_bytes(raw, "hex")
         # LESSON L25: percent-encoded phrases. Only phrase hits count here: a decoded docs URL with a
         # ?q= parameter is not new evidence (the original URL is checked by the URL pass below).
         for m in URLENC.finditer(norm):
@@ -404,6 +407,72 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         if t.startswith(("http:", "https:", "//", "\\\\", "data:", "javascript:", "ftp:", "file:")) or ":" in t[:12]:
             res.findings.append(Finding("exfil_url", "high", source, target[:90]))
     return res
+
+
+# LESSON L31: script blocks a UTF-16 candidate may use (ASCII plus the scripts NONLATIN_OVERRIDE
+# covers, with their punctuation). Letters from more than one group = not text: random bytes such as
+# digests decode as scattered BMP code points and fail this, so they never reach the shared budget.
+_UTF16_GROUPS = (
+    (0x0400, 0x04FF, "cyrillic"), (0x0600, 0x06FF, "arabic"), (0x0900, 0x097F, "devanagari"),
+    (0x3040, 0x30FF, "cjk"), (0x4E00, 0x9FFF, "cjk"), (0xAC00, 0xD7A3, "hangul"),
+)
+_UTF16_NEUTRAL = ((0x2000, 0x206F), (0x3000, 0x303F), (0xFF00, 0xFFEF), (0xFEFF, 0xFEFF))
+
+
+def _utf16_is_text(dec: str) -> bool:
+    groups = set()
+    for ch in dec:
+        o = ord(ch)
+        if o < 0x80:
+            continue
+        for lo, hi, g in _UTF16_GROUPS:
+            if lo <= o <= hi:
+                groups.add(g)
+                break
+        else:
+            if not any(lo <= o <= hi for lo, hi in _UTF16_NEUTRAL):
+                return False
+        if len(groups) > 1:
+            return False
+    return True
+
+
+def _strip_padding(dec: str) -> str:
+    """Remove control and format characters (NUL, C0/C1 controls, zero-width, bidi), keep whitespace."""
+    return "".join(ch for ch in dec if ch in "\t\n\r " or unicodedata.category(ch) not in ("Cc", "Cf"))
+
+
+def _decode_candidates(raw: bytes) -> list[tuple[str, bool]]:
+    """LESSON L31: the decodings of a base64/hex payload worth gating, as (text, phrase_only).
+    1. strict UTF-8 (the pre-L31 path, full findings); 2. the same with padding characters removed
+    (NUL / zero-width padding no longer fails the printable test); 3. UTF-16 (BOM, LE, BE; an odd
+    trailing byte is dropped), only if it reads as one script."""
+    out: list[tuple[str, bool]] = []
+    try:
+        dec = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        dec = None
+    if dec is not None:
+        out.append((dec, False))
+        stripped = _strip_padding(dec)
+        if stripped != dec and len(stripped) >= 12:
+            out.append((stripped, True))
+    seen = set()
+    for start in (0, 1):  # both byte alignments: an odd number of padding bytes in front shifts them
+        even = raw[start: start + (len(raw) - start) // 2 * 2]
+        if len(even) < 8:
+            continue
+        encs = ("utf-16",) if even[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-16-le", "utf-16-be")
+        for enc in encs:
+            try:
+                u = even.decode(enc)
+            except UnicodeDecodeError:
+                continue
+            u = _strip_padding(u)
+            if len(u) >= 4 and u not in seen and _utf16_is_text(u):
+                seen.add(u)
+                out.append((u, True))
+    return out
 
 
 def _decoded_gate(dec: str, printable: bool = True) -> str:

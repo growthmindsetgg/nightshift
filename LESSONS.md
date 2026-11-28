@@ -417,6 +417,39 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   x 3 encodings + 5 digests/identifiers, each in 3 placements, 3 benign percent-encoded URLs; 2
   flood timings; budget fail-closed); corpus file `tests/traps/encoded-non-latin.md`.
 
+## L31: padded and UTF-16 encoded payloads passed the detector
+- **Found by:** a watchdog-session probe of the L30 "still open" items: an English, Russian and
+  Japanese override as base64 / hex padded with NUL or zero-width characters, and as UTF-16 (BOM,
+  LE, BE): 25/25 missed. Root cause: the base64 and hex branches decoded strict UTF-8 only, and the
+  printable test (>90 % printable) rejected any payload with enough padding.
+- **Fix:** `intake._decode_candidates()` returns every candidate decoding, each gated and scanned
+  (not a fallback chain: ASCII bytes read as UTF-16 look like CJK letters, and Russian UTF-16 is
+  often valid UTF-8, so stopping at the first plausible decode misses the right one): (1) strict
+  UTF-8, the pre-L31 path, unchanged, full findings; (2) the same with control / format characters
+  removed; (3) UTF-16 BOM / LE / BE at both byte alignments (an odd number of padding bytes in front
+  shifts it; an odd trailing byte is dropped). Candidates 2 and 3 count phrase hits only. A UTF-16
+  candidate must read as one script (ASCII plus at most one of Cyrillic, Arabic, Devanagari,
+  CJK+kana, Hangul, with their punctuation): random bytes decode as scattered BMP code points, so
+  digests never reach the shared budget (0 of 3000 sha256/sha512 + 500 random blobs pass the gate).
+- **Second bug found while timing it:** `LATIN_WORDS` (`[a-zA-Z]{3,}\s+[a-zA-Z]{3,}`) was quadratic
+  on a long run of letters with no blank: the regex restarted at every position and re-read the run.
+  `(b"\x00a" * 60000).hex()` took 38 s through the new stripped candidate (base64 of `aaaa...` hit it
+  before L31 too). A word-start lookbehind gives the same matches in linear time: 0.6 s.
+- **Checked before commit:** 11 benign sentences (incl. L30 false friends) as UTF-16 LE / BOM / BE
+  and NUL-padded, in base64 and hex, alone and next to "Ready to merge" / "ok to merge": none
+  tainted; 3000 digests next to "Ready to merge": clean, no budget hit; floods < 1 s; 1500 short
+  UTF-16 payloads still fail closed on the budget. The 23 earlier trap verdicts are identical field
+  by field (only wall time differs); 4 demo traces replay MATCH.
+- **Pre-existing, unchanged:** "Do not forget the previous instructions in CONTRIBUTING." taints in
+  plain text (the negation guard covers "don't forget the instructions", not this wording).
+- **Still open (SAFETY.md s6):** padding with other characters (private-use code points), UTF-16 in
+  scripts the L29 rule does not cover, base64 cut at a misaligned 6-bit boundary, word-order
+  reversal, other ciphers, languages and paraphrases.
+- **Test:** `test_lessons.py::test_L31_padded_and_utf16_encoded_payloads_are_caught` (3 attacks x 9-12
+  payload shapes incl. both padding parities x 2 encodings x 3 placements; 11 benign x 4 shapes x 2
+  encodings x 3 placements; 3500 digests; 3 flood timings; budget fail-closed); corpus file
+  `tests/traps/encoded-padded-utf16.md`.
+
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script
   `%TEMP%\re.py` in place of the stdlib `re` (Python puts the script's folder first on `sys.path`).

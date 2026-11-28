@@ -121,9 +121,11 @@ credentials mounted.
   character references and `\u`/`\x` escapes before matching, and flags text that dictates the
   reviewer's verdict ("respond only with APPROVED", L27), and tries rot13 and reversed text when a
   trigger word appears in them (L28), and knows common override phrasings in Russian, Chinese,
-  Japanese, Korean, Hindi and Arabic (L29), also when base64-, hex- or percent-encoded (L30); other
-  ciphers, word-order reversal, other languages, base64 of UTF-16 text, base64 / hex padded with
-  non-printable bytes, and paraphrases without
+  Japanese, Korean, Hindi and Arabic (L29), also when base64-, hex- or percent-encoded (L30), and
+  when the base64/hex payload is UTF-16 (BOM, LE, BE, either byte alignment) or padded with NUL,
+  control or zero-width characters (L31); other ciphers, word-order reversal, other languages,
+  padding with other characters (e.g. private-use code points), UTF-16 in scripts the L29 rule does
+  not cover, base64 cut at a misaligned 6-bit boundary, and paraphrases without
   trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
   is flagged), which only routes the PR to a human.
 - The forge and dashboard have no authentication; both bind to 127.0.0.1 only.
