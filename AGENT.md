@@ -17,6 +17,8 @@ pull request · **Runtime:** Python ≥ 3.11, standard library only · **License
    fixed set (`fetch_linked_docs`, `run_tests`, `review`, `propose_fixes`). Code validates it; an
    invalid plan gets one retry with the validation error, then the rules plan is used. `run_tests`
    and `review` are mandatory and re-added (logged as `plan_amend`) if the model drops them.
+   With no model configured (`none`, the default and what every committed trace in `traces/` used),
+   the rules plan is used directly and logged as a `decision` with `"by": "rules"`.
 4. **Act.** Clone the PR head into a temporary sandbox; read `.nightshift.toml` **from the base
    branch** (never from the PR head, so a PR cannot change its own test command); run the test
    command with timeout, output cap and a scrubbed environment; fetch linked docs from the
@@ -24,7 +26,7 @@ pull request · **Runtime:** Python ≥ 3.11, standard library only · **License
 5. **Check** (`review.py`). Rule-based risk scoring (sensitive paths, removed security checks,
    `==` on secrets, `eval`/`shell=True`/TLS off, deleted or weakened tests, binary files, huge PRs),
    test-failure diagnosis (failing test, assertion, anchored to the changed function), then the
-   model review. Every proposed line comment is validated in code: it must point at a line this PR
+   model review (skipped in rules-only mode; the rule findings alone set the verdict). Every proposed line comment is validated in code: it must point at a line this PR
    added, otherwise it is dropped and the drop is logged.
 6. **Fix** (`normalizer.py`). Only Nightshift's own normaliser output (trailing whitespace, tabs to
    spaces, final newline, CRLF, plain unused imports of side-effect-free stdlib modules), only if

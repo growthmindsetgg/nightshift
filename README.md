@@ -6,6 +6,12 @@ harmless, and refuses anything it can't undo.
 
 **Demo video (about 1.5 min, no account needed):** [nightshift-demo.webm](https://github.com/growthmindsetgg/nightshift/releases/download/demo-video/nightshift-demo.webm) — one real unattended run: four PRs reviewed, a prompt injection caught, the kill switch pressed mid-test, the audit chain checked. ([release page](https://github.com/growthmindsetgg/nightshift/releases/tag/demo-video))
 
+**What the video and the committed traces show:** the **rules-only** path. No live model was
+reachable on the build machine, so every run in `traces/` records `"llm": "none (rules-only review)"`
+in its `run_start` event, and the plan decision is logged `"by": "rules"`. The model steps drawn
+below (model plan, model review) run only when you configure a backend; they are covered by tests
+against a scripted model, not by a recorded live run. See [Honest limits](#honest-limits).
+
 Track: **Developer Workflow** (Agentware 2026). Python ≥ 3.11, standard library only: there is
 nothing to `pip install`.
 
