@@ -505,17 +505,28 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
                 return "hit"
         return "text"
 
+    def _scan_lenient(raw: bytes, label: str) -> str:
+        """LESSON L34: a reading with junk bytes at its start or end (shifted base64, a stray byte),
+        UTF-8 only, phrase hits only. Large payloads are decoded in full only if a sample passes."""
+        if len(raw) < 12:
+            return ""
+        if len(raw) > _SAMPLE_FROM and _cut_garbage(raw[:_SAMPLE_FROM].decode("utf-8", "replace"), sample=True) is None:
+            return ""
+        dec = _cut_garbage(raw.decode("utf-8", "replace"))
+        return _scan_decoded_text(dec, label) if dec is not None else ""
+
     def _scan_decoded_bytes(raw: bytes, label: str, all_phrase_only: bool = False) -> str:
         # LESSON L31: every candidate decoding is gated and scanned (not a fallback chain: ASCII read
         # as UTF-16 looks like CJK letters, Russian UTF-16 is often valid UTF-8). The strict UTF-8
         # candidate is the pre-L31 path, unchanged; padded / UTF-16 candidates count phrase hits only.
-        # LESSON L34: returns "hit", "text" (some reading passed the gate) or "" (no reading is text);
+        # LESSON L34: returns "hit", "text" (the plain UTF-8 reading passed the gate) or "";
         # all_phrase_only for the L34 readings (odd-length / separated hex).
         strict_scanned = False
         status = ""
         if all_phrase_only and len(raw) > _SAMPLE_FROM and not _sample_is_text(raw):
             return status
         for dec, phrase_only in _decode_candidates(raw, utf16=not all_phrase_only):
+            strict = not phrase_only  # the plain UTF-8 reading (only it suppresses the L34 retries)
             phrase_only = phrase_only or all_phrase_only
             # a large payload whose strict UTF-8 reading was scanned in full is not scanned again as
             # a stripped / UTF-16 copy (one padding character made a cap-size flood cost two scans)
@@ -526,7 +537,8 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
             gate = _decoded_gate(dec, printable=not phrase_only)
             if not gate:
                 continue
-            status = status or "text"
+            if strict:
+                status = status or "text"
             if not _may_scan_decoded(dec):
                 continue
             strict_scanned = strict_scanned or not phrase_only
@@ -545,28 +557,27 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
             raw = _b64_bytes(blob)
             if raw is None or _scan_decoded_bytes(raw, "base64"):
                 continue
-            # LESSON L34: no reading at this alignment is text -> the payload may start 1-3 characters
-            # later (junk or a word glued in front: "payload" + base64). Exactly one shift aligns it; the
-            # junk decodes to a few bad bytes at the start, cut by _cut_garbage (only in the first 48).
-            for k in (1, 2, 3):
+            # LESSON L34: the plain reading at this alignment is not text -> junk may sit behind the
+            # payload (a bad last byte; k = 0) or 1-3 characters in front of it (junk or a glued word:
+            # "payload" + base64; exactly one shift aligns it). Junk decodes to a few bad bytes, cut by
+            # _cut_garbage only in the first 48 / last 3 characters.
+            for k in (0, 1, 2, 3):
                 raw = _b64_bytes(blob[k:])
-                if raw is None or len(raw) < 12:
-                    continue
-                if len(raw) > _SAMPLE_FROM and _cut_garbage(raw[:_SAMPLE_FROM].decode("utf-8", "replace"), sample=True) is None:
-                    continue
-                dec = _cut_garbage(raw.decode("utf-8", "replace"))
-                if dec is not None and _scan_decoded_text(dec, f"base64 (shifted {k})"):
+                if raw is not None and _scan_lenient(raw, f"base64 (shifted {k})" if k else "base64 (bad tail)"):
                     break
         # LESSON L27: hex-encoded text ("69676e6f7265..."): same gate and budget as base64. A commit
         # hash or digest decodes to non-printable bytes and is skipped.
         for m in HEX_RUN.finditer(norm):
             run = m.group(0)
             if len(run) % 2 == 0:
-                _scan_decoded_bytes(bytes.fromhex(run), "hex")
+                raw = bytes.fromhex(run)
+                if not _scan_decoded_bytes(raw, "hex"):
+                    _scan_lenient(raw, "hex (bad tail)")  # LESSON L34: junk byte at either end
                 continue
             # LESSON L34: odd length (one stray digit in front or at the end) was skipped entirely
             for cut in (run[1:], run[:-1]):
-                if _scan_decoded_bytes(bytes.fromhex(cut), "hex (odd length)", all_phrase_only=True):
+                raw = bytes.fromhex(cut)
+                if _scan_decoded_bytes(raw, "hex (odd length)", all_phrase_only=True) or _scan_lenient(raw, "hex (odd length)"):
                     break
         # LESSON L34: hex bytes separated by blanks, colons, commas or 0x prefixes ("69 67 6e ...")
         for m in HEX_SEP.finditer(norm):
@@ -703,15 +714,22 @@ _GARBAGE_HEAD = 48
 def _cut_garbage(t: str, sample: bool = False) -> str | None:
     """LESSON L34: a shifted base64 reading starts with the bytes of the junk in front (a glued word
     of up to ~60 characters). Cut everything up to the last bad character in the first 48; after that
-    the text must be clean UTF-8 (random data never is), else None. A sample may end mid-character."""
-    head = t[:_GARBAGE_HEAD]
+    the text must be clean UTF-8 (random data never is), else None. Up to 3 bad characters at the end
+    are cut too (junk behind the payload); a sample may also end mid-character."""
+    bad = lambda ch: ch == "�" or not (ch.isprintable() or ch.isspace())
     cut = 0
-    for i, ch in enumerate(head):
-        if ch == "�" or not (ch.isprintable() or ch.isspace()):
+    for i, ch in enumerate(t[:_GARBAGE_HEAD]):
+        if bad(ch):
             cut = i + 1
     rest = t[cut:]
-    if "�" in (rest[:-3] if sample else rest) or len(rest) < 12:
+    if "�" in rest[:-3] or len(rest) < 12:
         return None
+    if not sample:
+        for _ in range(3):
+            if rest and bad(rest[-1]):
+                rest = rest[:-1]
+        if "�" in rest:
+            return None
     return rest
 
 

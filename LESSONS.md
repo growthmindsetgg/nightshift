@@ -554,8 +554,21 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   `a:`/`0x` x 1M, odd random hex 1.6 MB, kebab/snake floods) unchanged at 1.0-3.7 s.
 - **Test:** `tests/test_lessons.py::test_L34_shifted_base64_and_odd_or_separated_hex_are_caught`;
   corpus `tests/traps/shifted-encodings.md`.
+- **Follow-up (advisor review of 4d7b767 before the push, confirmed by probe):** (1) the suffix grid
+  used only `Abc`, which decodes to harmless low bytes; junk behind the payload that decodes to a
+  byte >= 0x80 (`/9`, `//`, `+/8`, ...) missed 24 of 24 at every prefix, including prefix 0 (a
+  pre-existing miss: the strict UTF-8 reading failed on the last byte). `_cut_garbage()` now also
+  cuts up to 3 bad characters at the end, offset 0 gets the same lenient retry ("bad tail"), and so
+  do even and odd hex runs. (2) The retries were skipped when ANY offset-0 reading passed the gate,
+  including UTF-16 readings that random bytes pass; now only the plain UTF-8 reading suppresses them.
+  (3) The test uses a seeded `random.Random(34)` instead of `os.urandom`. Rechecked: 24/24 tail
+  cases caught, gate 0 of 18000 random items, the 61 earlier files scan identically, text floods
+  (shifted/odd/separated, cap size) 3.0-5.7 s, 2000 small shifted text blobs end in `encoded_budget`
+  (fail closed). Rule: a junk/padding grid must include junk that decodes to high bytes.
 - **Still open:** base64 wrapped over lines shorter than 24 characters or with the phrase split at a
-  line break, UTF-16 inside odd-length/separated hex, junk inside a base64 run (not in front).
+  line break; hex dumps split over rows; base64url with the phrase after the first `-`/`_`; a
+  prefix that decodes to letters glued to the first word (`QUJD` + base64 = "ABCIgnore ...",
+  pre-existing); UTF-16 inside odd-length/separated hex; junk inside a base64 run.
 
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script
