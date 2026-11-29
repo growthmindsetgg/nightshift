@@ -87,7 +87,7 @@ python3 -m nightshift replay traces/<run>.jsonl            # print a recorded ru
 python3 -m nightshift replay traces/<run>.jsonl --execute  # re-run a demo-scenario run from scratch, compare verdict + labels
 python3 -m nightshift trap path/to/trap-pack/              # run hostile inputs; results in .nightshift/trap-results.md
 python3 -m nightshift trap tests/traps --out tests/trap-results   # maintainers: regenerates the committed results (modifies tracked files)
-python3 -m unittest discover -s tests -t .                 # the test suite (about 2 min)
+python3 -m unittest discover -s tests -t .                 # the test suite (about 3-4 min)
 ```
 
 ## Models, keys and cost of a test run
@@ -140,4 +140,6 @@ the run stops cleanly with `needs-human`.
   retries, cost, refusal and max-token handling), not against the real services. If a live call
   misbehaves, the run degrades to the rules-only review and says so in the PR summary.
 - **Platform:** built and tested on Windows 11 with Python 3.14. Linux and Python 3.11 are expected to
-  work (stdlib only, syntax checked as 3.11, POSIX code paths for process groups) but were not run.
+  work (stdlib only; syntax checked as 3.11, including the 3.12-only f-string and lazy-annotation
+  forms that check misses; the one 3.11-only code branch is exercised by a test; every git call pins
+  its own config; POSIX code paths for process groups) but were not run.

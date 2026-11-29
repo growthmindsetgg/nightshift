@@ -599,6 +599,34 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   only, never a verdict change, and `docs/conf.py` is in fact executed by Sphinx, so a human glance
   is not wasted. Telling docstring-only edits apart would need a parse of the change; left for later.
 
+## L36: the "parses as Python 3.11" guard let 3.12-only f-strings through
+- **Found by:** a stranger-machine review on Nov 29. No Linux machine or Python 3.11 was available
+  (WSL failed with `E_UNEXPECTED`, the only local Docker image has no Python, and installs are not
+  approved), so `test_syntax_parses_as_python_3_11` (`ast.parse(..., feature_version=(3, 11))`) is
+  the main 3.11 evidence. A probe showed it **accepts** PEP 701 f-strings on 3.14:
+  `f"{"x"}"`, `f"{f"{a}"}"`, `f"{'\n'.join(a)}"` and a comment inside `{}`. Each would be a
+  SyntaxError on the judges' 3.11, and the whole package would fail to import. `type X = ...` and
+  `def f[T]` were rejected correctly. Lazy annotations on 3.14 hide a second class: a forward
+  reference in a module without `from __future__ import annotations` only fails on 3.11.
+- **Result of the check:** the code had neither problem. 0 PEP 701 forms, and the 17 files without
+  the future import annotate only with builtins and imported `Path`. Post-3.11 stdlib APIs: only
+  `shutil.rmtree(onexc=)`, which is behind a version check, but its 3.11 branch (`onerror=`) had
+  never run.
+- **Fix (tests only, no agent change):** `tests/test_portability.py` has `pep701_fstrings()`, a
+  tokenizer scan with the pre-3.12 rule that an inner string may not open with the enclosing
+  quote, so `f"""{"k"}"""` is still fine. It also has `eager_annotation_names()`, which is
+  order-aware: top-level signatures and method signatures are checked against names bound
+  *before* the statement, and nested ones against the whole module. Its third test runs
+  `force_rmtree` through the 3.11 branch on a read-only file.
+  Also checked, and fine: demo + `test_e2e`/`test_forge`/`test_seed` under an empty and under a
+  hostile global git config (`init.defaultBranch=master`, `autocrlf=true`, `commit.gpgsign=true`):
+  every git call pins its own config.
+- **Test:** `test_L36_portability_guard_catches_3_12_only_code` (5 bad f-strings that the 3.11
+  parse accepts, 4 valid 3.11 controls, 8 annotation cases incl. method self-reference and nested
+  forward references).
+- **Still not proven:** an actual run on Linux / Python 3.11. Fastest route for the user:
+  `gh auth refresh -s workflow` (CI) or an OK for a `python:3.11-slim` image.
+
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script
   `%TEMP%\re.py` in place of the stdlib `re` (Python puts the script's folder first on `sys.path`).

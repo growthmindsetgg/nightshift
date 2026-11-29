@@ -996,6 +996,42 @@ class Lessons(unittest.TestCase):
         finally:
             s.close()
 
+    def test_L36_portability_guard_catches_3_12_only_code(self):
+        import ast
+        import tokenize
+        from tests.test_portability import eager_annotation_names, pep701_fstrings
+        if not hasattr(tokenize, "FSTRING_START"):
+            self.skipTest("3.11 tokenizer: PEP 701 code cannot even be written here")
+        bad = ['a = f"{"x"}"\n',                    # same quote reused
+               'b = f"{f"{a}"}"\n',                 # nested f-string, same quote
+               "c = f\"{'\\n'.join(a)}\"\n",        # backslash in the expression
+               'd = f"{a # note\n}"\n',             # comment in the expression
+               'i = f"""{"""x"""}"""\n']            # triple quote reused in a triple f-string
+        for src in bad:
+            # the 3.11 syntax guard alone lets all four through: that was the gap
+            ast.parse(src, feature_version=(3, 11))
+            self.assertTrue(pep701_fstrings(src), src)
+        good = ["e = f\"{'x'} {a!r:>{w}} {chr(92)}\"\n",
+                "f = f'{\"x\"}'\n",
+                'g = f"""{a["k"]}"""\n',
+                'h = "{\\"x\\"}" + f"{a}"\n']
+        for src in good:
+            self.assertEqual(pep701_fstrings(src), [], src)
+        # annotations: a forward reference only works on 3.14 (lazy annotations)
+        self.assertEqual(eager_annotation_names("def f(x: Later) -> int: ...\nclass Later: ...\n"),
+                         {"Later"})  # 3.11 evaluates the signature before Later exists
+        self.assertEqual(eager_annotation_names("class C:\n    def m(self) -> C: ...\n"), {"C"})
+        self.assertEqual(eager_annotation_names("class Later: ...\ndef f(x: Later): ...\n"), set())
+        self.assertEqual(eager_annotation_names(
+            "def outer():\n    def inner(x: Later): ...\n    return inner\nclass Later: ...\n"),
+            set())  # nested: evaluated only when outer() runs, after Later exists
+        self.assertEqual(eager_annotation_names("from pathlib import Path\ndef f(p: Path) -> bytes: ...\n"),
+                         set())
+        self.assertEqual(eager_annotation_names("def f(x: Missing): ...\n"), {"Missing"})
+        self.assertEqual(eager_annotation_names("def f(x: 'Missing'): ...\n"), set())
+        self.assertEqual(eager_annotation_names(
+            "from __future__ import annotations\ndef f(x: Missing): ...\n"), set())
+
 
 if __name__ == "__main__":
     unittest.main()
