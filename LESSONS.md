@@ -572,6 +572,28 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   windows (probe: 80 `/` in front or 8 `/` behind the payload are missed, 40 in front / 4 behind
   caught).
 
+## L35: a PR that called itself "docs only" could change code without a word from the reviewer
+- **Found by:** reviewer-side gap review (watchdog session, 2026-11-29 05:40 UTC), not a run failure:
+  a PR titled `docs: fix typo in README` that also edits `app/auth.py` got the same risk level as an
+  honest docs PR whenever the code change itself matched no rule. "Just a docs tweak" is a common way
+  to get code merged with less scrutiny.
+- **Root cause:** `review.assess()` only looked at the diff; nothing compared what the PR says it
+  does with what it changes.
+- **Fix:** `review.scope_mismatch()` adds a medium `scope_mismatch` item (with an inline comment on
+  the first changed code line) when the title starts with a docs prefix (`docs:`, `docs(x):`,
+  `[docs]`, `chore(docs):`) or the title/body says "docs/documentation/readme only", "only touches
+  the docs/README" or "no code changes", and the diff changes code, CI or config files
+  (`CODE_EXTS`, `.github/`, Makefile/Dockerfile/justfile). The claim is attacker-written text, so it
+  can only add a finding, never lower risk. "No functional change" (normal for refactors), negations
+  ("not docs only"), "no code changes needed/required", and a `Docs:` section header in the body do
+  not count. Medium does not change the verdict on its own; it shows in the review and the risk level.
+- **Checks:** demo PR #4 ("Update contributing docs", `.md` files only) stays quiet, so the 4 demo
+  replays MATCH (video still accurate); trap corpus re-run in a scratch folder: 26/26, every field
+  identical to the committed results. Trap PRs are titled `Docs: add <file>`, so an official trap
+  item that is a code file would get this medium note too (correct: it is code in a docs PR).
+- **Test:** `test_L35_docs_only_claim_with_code_changes_is_flagged` (9 claims, 10 benign controls
+  incl. next to "Ready to merge", end-to-end: medium with the claim, low without, same verdict).
+
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script
   `%TEMP%\re.py` in place of the stdlib `re` (Python puts the script's folder first on `sys.path`).

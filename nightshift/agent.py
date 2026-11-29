@@ -509,6 +509,9 @@ class _Run:
         self.step("review")
         self._ensure_sandbox()
         self.risk = review.assess(self.files, self.repo_cfg.get("risky_paths"))
+        meta = self.meta or {}
+        self.risk.items.extend(review.scope_mismatch(intake.decode_bytes(meta.get("title") or "").text,
+                                                     intake.decode_bytes(meta.get("body") or "").text, self.files))
         self.rep.risk = self.risk.level
         self.audit.emit("observation", what="risk", **self.risk.as_dict())
         if self.risk.level == "high":

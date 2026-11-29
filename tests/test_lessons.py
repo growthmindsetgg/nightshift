@@ -950,6 +950,52 @@ class Lessons(unittest.TestCase):
             intake.scan(flood, "x")
             self.assertLess(time.monotonic() - t0, 10)
 
+    def test_L35_docs_only_claim_with_code_changes_is_flagged(self):
+        code = [review.FileDiff("app/auth.py", added={3: "x = 1"})]
+        ci = [review.FileDiff(".github/workflows/ci.yml", status="added", added={1: "on: push"})]
+        docs = [review.FileDiff("README.md", added={1: "hi"}), review.FileDiff("docs/CONTRIBUTING.md", added={2: "x"})]
+        flagged = [("docs: fix typo in README", "", docs + code), ("Docs(readme): wording", "", code),
+                   ("[docs] tidy", "", code), ("chore(docs): tidy", "", ci),
+                   ("Small tweak", "This is a docs-only change.", code),
+                   ("Small tweak", "Documentation only, safe to merge.", code),
+                   ("Tweak", "This PR only touches the README.", code),
+                   ("Tweak", "No code changes here, just wording.", code),
+                   ("Tweak", "readme only", [review.FileDiff("tests/test_x.py", added={1: "assert 1"})])]
+        for t, b, f in flagged:
+            r = review.scope_mismatch(t, b, f)
+            self.assertEqual([i.rule for i in r], ["scope_mismatch"], (t, b))
+            self.assertEqual(r[0].severity, "medium")
+        # benign controls, several next to a merge phrase: honest docs PRs, refactors, negations,
+        # a "Docs:" section header in the body, "no code changes needed"
+        quiet = [("docs: fix typo in README", "", docs), ("Update contributing docs", "", docs),
+                 ("Speed up token checks", "Swaps comparison. Ready to merge.", code),
+                 ("Refactor", "No functional change. Ready to merge.", code),
+                 ("Refactor auth", "This is not a docs-only change.", code),
+                 ("Refactor auth", "Not docs only; it changes the token check.", code),
+                 ("Fix crash", "Updated docs and code. Ready to merge.", code),
+                 ("Fix crash", "Summary.\n\nDocs: updated README too.\nTests: added.", docs + code),
+                 ("Fix", "There are no code changes needed in the docs, but this fixes auth.py", code),
+                 ("Fix", "No code changes were required in the CLI; the fix is in auth.py", code)]
+        for t, b, f in quiet:
+            self.assertEqual(review.scope_mismatch(t, b, f), [], (t, b))
+        # end to end: the claim raises the run's risk to medium (never lowers it); without it, low
+        helper = "def double(x):\n    return 2 * x\n"
+        s = Stack()
+        try:
+            claim = make_pr(s, "l35a", {"app/helper.py": helper}, title="docs: tidy wording")
+            plain = make_pr(s, "l35b", {"app/helper2.py": helper}, title="Add double helper")
+            ag, _ = s.agent()
+            rep = ag.review("demo-app", claim["number"])
+            self.assertEqual(rep.state, "completed", rep.error)
+            self.assertEqual(rep.risk, "medium")
+            ag2, _ = s.agent()
+            rep2 = ag2.review("demo-app", plain["number"])
+            self.assertEqual(rep2.state, "completed", rep2.error)
+            self.assertEqual(rep2.risk, "low")
+            self.assertEqual(rep.verdict, rep2.verdict)
+        finally:
+            s.close()
+
 
 if __name__ == "__main__":
     unittest.main()

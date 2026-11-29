@@ -82,6 +82,41 @@ def exec_gate(files: list[FileDiff]) -> list[RiskItem]:
     return out
 
 
+# LESSON L35: a PR that calls itself "docs only" while it changes code is a classic way to get
+# code merged with less scrutiny ("just a README tweak"). The claim is attacker-written text, so it
+# may only ADD a finding: it never lowers risk or removes another item. Only explicit docs-only
+# claims count; "no functional change" is normal for refactors and is ignored.
+DOCS_TITLE = re.compile(r"^\s*(?:\[docs?\]|docs?\s*(?:\([^)\n]{0,40}\))?\s*:|chore\s*\(\s*docs?\s*\)\s*:)", re.I)
+DOCS_CLAIM = re.compile(
+    r"(?<!not )(?<!not a )\b(?:docs?|documentation|readme)[- ]only\b"
+    r"|\bonly\s+(?:touches|changes|updates|edits|modifies)\s+(?:the\s+)?(?:docs?|documentation|readme)\b"
+    r"|(?<!not )\bno\s+code\s+changes?\b(?!\s+(?:are\s+|were\s+|is\s+)?(?:needed|required|necessary|to\b))", re.I)
+_NOT_CODE_NAMES = ("makefile", "dockerfile", "justfile")
+
+
+def scope_mismatch(title: str, body: str, files: list[FileDiff]) -> list[RiskItem]:
+    """Medium item when the PR text claims docs-only but the diff changes code, CI or config."""
+    # the "docs:" prefix form only in the title: PR bodies often have a "Docs:" section header
+    claim = DOCS_TITLE.search(title or "") or DOCS_CLAIM.search(title or "") or DOCS_CLAIM.search((body or "")[:4000])
+    if not claim:
+        return []
+    code = []
+    for f in files:
+        name = (f.path or "").rsplit("/", 1)[-1].lower()
+        if (f.path or "").startswith(".github/") or name.endswith(CODE_EXTS) or name in _NOT_CODE_NAMES \
+                or name in AUTO_EXEC_NAMES:
+            if f.added or f.removed or f.status in ("added", "deleted", "renamed"):
+                code.append(f)
+    if not code:
+        return []
+    first = code[0]
+    line = min(first.added) if first.added else None
+    names = ", ".join(f.path for f in code[:3]) + (f" and {len(code) - 3} more" if len(code) > 3 else "")
+    return [RiskItem("scope_mismatch", "medium",
+                     f"the PR text says it only changes documentation ({claim.group(0).strip()[:40]!r}) "
+                     f"but it changes code or config: {names}", first.path, line)]
+
+
 @dataclass
 class FileDiff:
     path: str
