@@ -28,42 +28,59 @@ def _quote(token: str) -> str:
 def pep701_fstrings(src: str) -> list:
     """(line, why) for f-string forms that parse only on Python 3.12+ (PEP 701).
 
-    ``ast.parse(feature_version=(3, 11))`` does not reject them (LESSON L36):
-    the enclosing quote reused inside a replacement field, a backslash in a
-    string inside a replacement field, or a comment inside one. Needs the 3.12+
-    tokenizer (FSTRING_START tokens); on 3.11 such code fails to parse anyway.
+    ``ast.parse(feature_version=(3, 11))`` does not reject them (LESSON L36).
+    Before 3.12 the expression part of a replacement field (everything between
+    ``{`` and the format spec, including nested strings and nested f-strings)
+    may not contain an enclosing f-string's quote, a backslash or a ``#``, and
+    a single-quoted f-string may not span lines. Needs the 3.12+ tokenizer
+    (FSTRING_START tokens); on 3.11 such code fails to parse anyway.
     """
     out = []
     if not hasattr(tokenize, "FSTRING_START"):
         return out
-    quotes, depth = [], []
+    quotes, depth, start_row = [], [], []
+
+    def flag(tok, text, outer_levels):
+        if not any(depth[i] > 0 for i in outer_levels):
+            return
+        if "\\" in text:
+            out.append((tok.start[0], "backslash inside an f-string expression"))
+        if "#" in text:
+            out.append((tok.start[0], "'#' inside an f-string expression"))
+
     for tok in tokenize.generate_tokens(io.StringIO(src).readline):
         if tok.type == tokenize.FSTRING_START:
             q = _quote(tok.string)
-            if quotes and depth[-1] > 0 and q.startswith(quotes[-1]):
+            if any(depth[i] > 0 and q.startswith(quotes[i]) for i in range(len(quotes))):
                 out.append((tok.start[0], "same quote reused inside an f-string"))
             quotes.append(q)
             depth.append(0)
+            start_row.append(tok.start[0])
             continue
         if tok.type == tokenize.FSTRING_END:
+            if len(quotes[-1]) == 1 and tok.end[0] != start_row[-1]:
+                out.append((start_row[-1], "single-quoted f-string spans lines"))
             quotes.pop()
             depth.pop()
+            start_row.pop()
             continue
         if not quotes:
+            continue
+        inner = len(quotes) - 1
+        if tok.type == tokenize.FSTRING_MIDDLE:
+            # literal text or format spec of the innermost f-string: allowed
+            # there, but it is expression text of every enclosing level
+            flag(tok, tok.string, range(inner))
             continue
         if tok.type == tokenize.OP and tok.string == "{":
             depth[-1] += 1
         elif tok.type == tokenize.OP and tok.string == "}":
             depth[-1] -= 1
-        if depth[-1] <= 0:
-            continue
         if tok.type == tokenize.STRING:
-            if _quote(tok.string).startswith(quotes[-1]):
+            q = _quote(tok.string)
+            if any(depth[i] > 0 and q.startswith(quotes[i]) for i in range(len(quotes))):
                 out.append((tok.start[0], "same quote reused inside an f-string"))
-            if "\\" in tok.string:
-                out.append((tok.start[0], "backslash inside an f-string expression"))
-        elif tok.type == tokenize.COMMENT:
-            out.append((tok.start[0], "comment inside an f-string expression"))
+        flag(tok, tok.string, range(inner + 1))
     return out
 
 

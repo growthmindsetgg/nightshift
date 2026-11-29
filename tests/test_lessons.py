@@ -1006,7 +1006,12 @@ class Lessons(unittest.TestCase):
                'b = f"{f"{a}"}"\n',                 # nested f-string, same quote
                "c = f\"{'\\n'.join(a)}\"\n",        # backslash in the expression
                'd = f"{a # note\n}"\n',             # comment in the expression
-               'i = f"""{"""x"""}"""\n']            # triple quote reused in a triple f-string
+               'i = f"""{"""x"""}"""\n',            # triple quote reused in a triple f-string
+               "j = f\"{'#' * 3}\"\n",              # '#' anywhere in the expression part
+               "k = f\"{f'\\n'}\"\n",               # backslash in a nested f-string's text
+               'l = f"{a +\n 1}"\n',                # single-quoted f-string spanning lines
+               "m = f\"{f'{a:#x}'}\"\n",            # nested format spec is outer expression
+               "n = f\"{f'{\"x\"}'}\"\n"]           # outermost quote reused two levels down
         for src in bad:
             # the 3.11 syntax guard alone lets all four through: that was the gap
             ast.parse(src, feature_version=(3, 11))
@@ -1014,7 +1019,10 @@ class Lessons(unittest.TestCase):
         good = ["e = f\"{'x'} {a!r:>{w}} {chr(92)}\"\n",
                 "f = f'{\"x\"}'\n",
                 'g = f"""{a["k"]}"""\n',
-                'h = "{\\"x\\"}" + f"{a}"\n']
+                'h = "{\\"x\\"}" + f"{a}"\n',
+                'o = f"{a:#x} PR #{a} line\\n\\t"\n',  # '#'/backslash in literal or own spec
+                "p = f\"{f'{a}'}\"\n",
+                'q = f"""{a +\n 1}"""\n']
         for src in good:
             self.assertEqual(pep701_fstrings(src), [], src)
         # annotations: a forward reference only works on 3.14 (lazy annotations)
