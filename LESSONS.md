@@ -527,7 +527,35 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   non-ASCII characters are exempt. Also `wrap()` reveals tag text before its size cap, so the model
   sees the same hidden text the detector saw. Rule: an exemption needs its own attack test (the
   shape of the exempt thing, filled with an attack), not only a benign control.
-- **Still open:** base64 cut at a misaligned 6-bit boundary, odd-length hex.
+- **Still open:** base64 cut at a misaligned 6-bit boundary, odd-length hex (closed by L34).
+
+## L34: base64 shifted by a few characters and odd-length or separated hex were never decoded
+- **Found by:** a probe of the L33 "still open" list (watchdog session, 2026-11-29 01:30 UTC): 24 of
+  33 encoded attacks missed: base64 with 1-3 junk characters in front (or a word glued to it,
+  `payload` + base64), base64 whose length was 4n+1 after one stray trailing character, hex with
+  one stray digit, hex bytes separated by blanks, colons or `0x, ` prefixes, Russian as separated hex.
+- **Root cause:** each base64 run was decoded at offset 0 only, so junk in front shifted every 6-bit
+  group and the reading was binary; a 4n+1 run raised `binascii.Error` and was skipped; `HEX_RUN`
+  matched only even, contiguous runs.
+- **Fix:** `_b64_bytes()` drops a lone trailing character. When no reading at offset 0 is text, the
+  run is decoded again from offsets 1, 2 and 3 (exactly one aligns the payload); the junk decodes to
+  a few bad bytes at the start, which `_cut_garbage()` cuts only within the first 48 characters, and
+  the rest must be clean UTF-8 (random data never is). Odd hex runs try both one-digit cuts; new
+  `HEX_SEP` joins separated bytes. All new readings count phrase hits only (L30/L31 rule) and use
+  UTF-8 only; large odd/separated hex payloads are decoded in full only when a 4 kB sample is text.
+- **Own mistake, caught before commit:** the first draft also tried UTF-16 readings for the new hex
+  paths; a lockfile-style probe (9000 random SRI hashes, fingerprints, odd digests, hex dumps, JWTs)
+  then let 14-22 random readings through the gate (4-8 "CJK letters" after padding was stripped),
+  each spending shared budget. Without UTF-16 there: 0 of 27000. Rule (L31 again): every new decode
+  path gets the random-blob gate count, not only benign sentences.
+- **Checked before commit:** 33 attack shapes (31 caught; the two line-wrapped cases are for a later
+  change), benign controls x 20 random rounds next to "Ready to merge": 0 tainted; 61 corpus, doc and
+  source files scan exactly as before; floods (1 MB data URI, text-base64 flood, `ab ` x 500k,
+  `a:`/`0x` x 1M, odd random hex 1.6 MB, kebab/snake floods) unchanged at 1.0-3.7 s.
+- **Test:** `tests/test_lessons.py::test_L34_shifted_base64_and_odd_or_separated_hex_are_caught`;
+  corpus `tests/traps/shifted-encodings.md`.
+- **Still open:** base64 wrapped over lines shorter than 24 characters or with the phrase split at a
+  line break, UTF-16 inside odd-length/separated hex, junk inside a base64 run (not in front).
 
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script

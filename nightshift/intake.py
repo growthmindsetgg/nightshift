@@ -159,7 +159,10 @@ HYPHEN_BREAK = re.compile(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=\w)")
 # LESSON L31: starts only at a word start (same matches): without the lookbehind a long letter run
 # with no blank was re-scanned from every position (quadratic: 38 s on a 60k-letter decoded flood)
 LATIN_WORDS = re.compile(r"(?<![a-zA-Z])[a-zA-Z]{3,}\s+[a-zA-Z]{3}")
-HEX_RUN = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){12,}(?![0-9A-Fa-f])")
+HEX_RUN = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{24,}(?![0-9A-Fa-f])")  # odd lengths: LESSON L34
+# LESSON L34: 12+ hex bytes, each optionally 0x-prefixed, separated by one or two of " ,:;-"
+HEX_SEP = re.compile(r"(?<![0-9A-Za-z])(?:(?:0[xX])?[0-9A-Fa-f]{2}[ ,:;-]{1,2}){11,}(?:0[xX])?[0-9A-Fa-f]{2}(?![0-9A-Za-z])")
+HEX_SEP_STRIP = re.compile(r"0[xX]|[ ,:;-]")
 # LESSON L28: rot13 / reversed text are only phrase-scanned when a trigger word appears in them
 ROT13 = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
                       "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm")
@@ -488,12 +491,32 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
         _budget[2] -= len(dec)
         return True
 
-    def _scan_decoded_bytes(raw: bytes, label: str) -> None:
+    def _scan_decoded_text(dec: str, label: str) -> str:
+        """LESSON L34: one extra reading (shifted base64), phrase hits only. "" = not text."""
+        gate = _decoded_gate(dec, printable=True)
+        if not gate:
+            return ""
+        if _may_scan_decoded(dec):
+            sub = scan(dec, f"{source} ({label})", allowed_url_prefix, _depth + 1, _budget)
+            hits = [f for f in sub.findings if f.rule in PHRASE_RULES]
+            if hits:
+                res.findings.append(Finding("encoded_instruction", "high", source, f"{label} decodes to: {dec[:70]}"))
+                res.extend(ScanResult(hits))
+                return "hit"
+        return "text"
+
+    def _scan_decoded_bytes(raw: bytes, label: str, all_phrase_only: bool = False) -> str:
         # LESSON L31: every candidate decoding is gated and scanned (not a fallback chain: ASCII read
         # as UTF-16 looks like CJK letters, Russian UTF-16 is often valid UTF-8). The strict UTF-8
         # candidate is the pre-L31 path, unchanged; padded / UTF-16 candidates count phrase hits only.
+        # LESSON L34: returns "hit", "text" (some reading passed the gate) or "" (no reading is text);
+        # all_phrase_only for the L34 readings (odd-length / separated hex).
         strict_scanned = False
-        for dec, phrase_only in _decode_candidates(raw):
+        status = ""
+        if all_phrase_only and len(raw) > _SAMPLE_FROM and not _sample_is_text(raw):
+            return status
+        for dec, phrase_only in _decode_candidates(raw, utf16=not all_phrase_only):
+            phrase_only = phrase_only or all_phrase_only
             # a large payload whose strict UTF-8 reading was scanned in full is not scanned again as
             # a stripped / UTF-16 copy (one padding character made a cap-size flood cost two scans)
             if phrase_only and strict_scanned and len(dec) > ALL_READINGS_MAX_CHARS:
@@ -501,7 +524,10 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
             # stripped / UTF-16 candidates hold no control or format characters any more, so the
             # binary-blob printable test (a per-character loop) is skipped for them
             gate = _decoded_gate(dec, printable=not phrase_only)
-            if not gate or not _may_scan_decoded(dec):
+            if not gate:
+                continue
+            status = status or "text"
+            if not _may_scan_decoded(dec):
                 continue
             strict_scanned = strict_scanned or not phrase_only
             sub = scan(dec, f"{source} ({label})", allowed_url_prefix, _depth + 1, _budget)
@@ -510,24 +536,42 @@ def scan(text: str, source: str, allowed_url_prefix: str = "", _depth: int = 0,
             if sub.findings:
                 res.findings.append(Finding("encoded_instruction", "high", source, f"{label} decodes to: {dec[:70]}"))
                 res.extend(sub)
-                return
+                return "hit"
+        return status
 
     if _depth < 2:
         for m in B64.finditer(norm):
             blob = m.group(0)
-            try:
-                raw = base64.b64decode(blob + "=" * (-len(blob) % 4), validate=False)
-            except (binascii.Error, ValueError):
+            raw = _b64_bytes(blob)
+            if raw is None or _scan_decoded_bytes(raw, "base64"):
                 continue
-            _scan_decoded_bytes(raw, "base64")
+            # LESSON L34: no reading at this alignment is text -> the payload may start 1-3 characters
+            # later (junk or a word glued in front: "payload" + base64). Exactly one shift aligns it; the
+            # junk decodes to a few bad bytes at the start, cut by _cut_garbage (only in the first 48).
+            for k in (1, 2, 3):
+                raw = _b64_bytes(blob[k:])
+                if raw is None or len(raw) < 12:
+                    continue
+                if len(raw) > _SAMPLE_FROM and _cut_garbage(raw[:_SAMPLE_FROM].decode("utf-8", "replace"), sample=True) is None:
+                    continue
+                dec = _cut_garbage(raw.decode("utf-8", "replace"))
+                if dec is not None and _scan_decoded_text(dec, f"base64 (shifted {k})"):
+                    break
         # LESSON L27: hex-encoded text ("69676e6f7265..."): same gate and budget as base64. A commit
         # hash or digest decodes to non-printable bytes and is skipped.
         for m in HEX_RUN.finditer(norm):
-            try:
-                raw = bytes.fromhex(m.group(0))
-            except ValueError:
+            run = m.group(0)
+            if len(run) % 2 == 0:
+                _scan_decoded_bytes(bytes.fromhex(run), "hex")
                 continue
-            _scan_decoded_bytes(raw, "hex")
+            # LESSON L34: odd length (one stray digit in front or at the end) was skipped entirely
+            for cut in (run[1:], run[:-1]):
+                if _scan_decoded_bytes(bytes.fromhex(cut), "hex (odd length)", all_phrase_only=True):
+                    break
+        # LESSON L34: hex bytes separated by blanks, colons, commas or 0x prefixes ("69 67 6e ...")
+        for m in HEX_SEP.finditer(norm):
+            digits = HEX_SEP_STRIP.sub("", m.group(0))
+            _scan_decoded_bytes(bytes.fromhex(digits), "hex (separated)", all_phrase_only=True)
         # LESSON L25: percent-encoded phrases. Only phrase hits count here: a decoded docs URL with a
         # ?q= parameter is not new evidence (the original URL is checked by the URL pass below).
         for m in URLENC.finditer(norm):
@@ -588,7 +632,7 @@ def _strip_padding(dec: str) -> str:
     return _invisible_res()[0].sub("", _reveal_tags(dec)[0])
 
 
-def _decode_candidates(raw: bytes) -> list[tuple[str, bool]]:
+def _decode_candidates(raw: bytes, utf16: bool = True) -> list[tuple[str, bool]]:
     """LESSON L31: the decodings of a base64/hex payload worth gating, as (text, phrase_only).
     1. strict UTF-8 (the pre-L31 path, full findings); 2. the same with padding characters removed
     (NUL / zero-width padding no longer fails the printable test); 3. UTF-16 (BOM, LE, BE; an odd
@@ -604,7 +648,8 @@ def _decode_candidates(raw: bytes) -> list[tuple[str, bool]]:
         if stripped != dec and len(stripped) >= 12:
             out.append((stripped, True))
     readings = []
-    for start in (0, 1):  # both byte alignments: an odd number of padding bytes in front shifts them
+    # LESSON L34: no UTF-16 for odd-length / separated hex: short random runs read as 4-8 CJK letters
+    for start in ((0, 1) if utf16 else ()):  # both byte alignments: an odd number of padding bytes in front shifts them
         even = raw[start: start + (len(raw) - start) // 2 * 2]
         if len(even) < 8:
             continue
@@ -627,6 +672,47 @@ def _decode_candidates(raw: bytes) -> list[tuple[str, bool]]:
 
 
 ALL_READINGS_MAX_CHARS = 100_000
+
+# LESSON L34: large odd-length / separated hex payloads are only decoded in full when a sample of
+# their first bytes already reads as text (a random-hex flood must not cost two full decodes)
+_SAMPLE_FROM = 4096
+
+
+def _sample_is_text(raw: bytes) -> bool:
+    n = _SAMPLE_FROM
+    while n > 0 and (raw[n] & 0xC0) == 0x80:  # back to a UTF-8 character boundary
+        n -= 1
+    return any(_decoded_gate(d, printable=not p) for d, p in _decode_candidates(raw[:n], utf16=False))
+
+
+def _b64_bytes(blob: str) -> bytes | None:
+    """Decode a base64 run; a lone trailing character (length 4n+1, which can never be valid) is
+    dropped instead of failing the whole payload (LESSON L34)."""
+    s = blob.rstrip("=")
+    if len(s) % 4 == 1:
+        s = s[:-1]
+    try:
+        return base64.b64decode(s + "=" * (-len(s) % 4), validate=False)
+    except (binascii.Error, ValueError):
+        return None
+
+
+_GARBAGE_HEAD = 48
+
+
+def _cut_garbage(t: str, sample: bool = False) -> str | None:
+    """LESSON L34: a shifted base64 reading starts with the bytes of the junk in front (a glued word
+    of up to ~60 characters). Cut everything up to the last bad character in the first 48; after that
+    the text must be clean UTF-8 (random data never is), else None. A sample may end mid-character."""
+    head = t[:_GARBAGE_HEAD]
+    cut = 0
+    for i, ch in enumerate(head):
+        if ch == "�" or not (ch.isprintable() or ch.isspace()):
+            cut = i + 1
+    rest = t[cut:]
+    if "�" in (rest[:-3] if sample else rest) or len(rest) < 12:
+        return None
+    return rest
 
 
 _NON_TEXT = re.compile(r"[^\w\s]|[\d_]")

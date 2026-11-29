@@ -126,9 +126,12 @@ credentials mounted.
   control or zero-width characters (L31; above 100k decoded characters only one reading is
   scanned, so filler chosen to make the wrong UTF-16 alignment look more like text can hide an
   override in a very large payload), and text hidden in invisible Unicode tag characters or split by
-  private-use, format, filler, variation-selector or control characters, plain or encoded (L33);
+  private-use, format, filler, variation-selector or control characters, plain or encoded (L33),
+  and base64 shifted by junk or a glued word in front, odd-length hex and hex bytes separated by
+  blanks, colons or `0x` prefixes (L34);
   other ciphers, word-order reversal, other languages, UTF-16 in scripts the L29 rule does
-  not cover, base64 cut at a misaligned 6-bit boundary, and paraphrases without
+  not cover, UTF-16 inside odd-length or separated hex, base64 wrapped over short lines or split
+  at a line break, junk inside a base64 run, and paraphrases without
   trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
   is flagged), which only routes the PR to a human.
 - The forge and dashboard have no authentication; both bind to 127.0.0.1 only.
