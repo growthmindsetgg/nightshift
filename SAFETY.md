@@ -135,7 +135,10 @@ credentials mounted.
   at a line break, hex dumps split over rows, base64url whose phrase comes after the first `-`/`_`,
   junk that decodes to letters glued to the first word, longer junk around or inside a base64 run
   (80 characters in front or 8 behind already hide it), and paraphrases without
-  trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
+  trigger words are not flagged. A whole file in UTF-16 **without** a BOM, or one with NUL bytes, is
+  classed as binary: its text is never decoded or scanned (nor shown to a model), so an injection in it
+  is not detected; the review only flags `binary_file ... not reviewed` (medium; corpus items
+  `broken-utf16-nobom.txt`, `broken-nul-bytes.txt`). It errs toward flagging ("ignore the build instructions for Windows"
   is flagged), which only routes the PR to a human.
 - The docs-only claim check (L35) only knows explicit English claims ("docs:", "docs only",
   "no code changes"); a PR that understates its scope in other words ("small wording fix") gets no
