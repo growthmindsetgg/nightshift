@@ -139,7 +139,9 @@ credentials mounted.
   is flagged), which only routes the PR to a human.
 - The docs-only claim check (L35) only knows explicit English claims ("docs:", "docs only",
   "no code changes"); a PR that understates its scope in other words ("small wording fix") gets no
-  extra note. The diff's own risk rules still apply either way.
+  extra note. The diff's own risk rules still apply either way. It also over-flags honest `docs:`
+  PRs that edit docstrings in `.py` files or docs tooling config (`mkdocs.yml`, `docs/conf.py`):
+  a medium note only, the verdict is unchanged.
 - The forge and dashboard have no authentication; both bind to 127.0.0.1 only.
 - Approval-queue items are advisory; nothing enforces that a human reads them.
 - `fetch_doc` trusts the forge docs host; content from it is still scanned and wrapped as untrusted.

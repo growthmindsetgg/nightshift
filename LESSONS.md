@@ -593,6 +593,11 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
   item that is a code file would get this medium note too (correct: it is code in a docs PR).
 - **Test:** `test_L35_docs_only_claim_with_code_changes_is_flagged` (9 claims, 10 benign controls
   incl. next to "Ready to merge", end-to-end: medium with the claim, low without, same verdict).
+- **Known over-flag (accepted, not fixed):** honest Conventional-Commits docs PRs that touch code-type
+  files also get the note: `docs: fix docstring in app/x.py`, `docs:` changes to `mkdocs.yml`,
+  `.readthedocs.yaml` or `docs/conf.py` (all four checked after the push). It is a medium note
+  only, never a verdict change, and `docs/conf.py` is in fact executed by Sphinx, so a human glance
+  is not wasted. Telling docstring-only edits apart would need a parse of the change; left for later.
 
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script
