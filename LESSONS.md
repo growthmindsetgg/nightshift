@@ -568,7 +568,9 @@ L10-L13 were reproduced end to end against a real forge before being fixed.
 - **Still open:** base64 wrapped over lines shorter than 24 characters or with the phrase split at a
   line break; hex dumps split over rows; base64url with the phrase after the first `-`/`_`; a
   prefix that decodes to letters glued to the first word (`QUJD` + base64 = "ABCIgnore ...",
-  pre-existing); UTF-16 inside odd-length/separated hex; junk inside a base64 run.
+  pre-existing); UTF-16 inside odd-length/separated hex; junk inside a base64 run; junk beyond the
+  windows (probe: 80 `/` in front or 8 `/` behind the payload are missed, 40 in front / 4 behind
+  caught).
 
 ## Build-process lessons (not agent behaviour)
 - A probe script run as `py /tmp/probe.py` from the repo imported a leftover patch script

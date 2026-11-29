@@ -127,12 +127,14 @@ credentials mounted.
   scanned, so filler chosen to make the wrong UTF-16 alignment look more like text can hide an
   override in a very large payload), and text hidden in invisible Unicode tag characters or split by
   private-use, format, filler, variation-selector or control characters, plain or encoded (L33),
-  and base64 or hex with junk in front of or behind the payload (or a word glued to it), odd-length
+  and base64 or hex with a little junk in front of the payload (up to ~48 decoded characters, e.g.
+  a glued word) or behind it (up to 3 characters), odd-length
   hex and hex bytes separated by blanks, colons or `0x` prefixes (L34);
   other ciphers, word-order reversal, other languages, UTF-16 in scripts the L29 rule does
   not cover, UTF-16 inside odd-length or separated hex, base64 wrapped over short lines or split
   at a line break, hex dumps split over rows, base64url whose phrase comes after the first `-`/`_`,
-  junk that decodes to letters glued to the first word, junk inside a base64 run, and paraphrases without
+  junk that decodes to letters glued to the first word, longer junk around or inside a base64 run
+  (80 characters in front or 8 behind already hide it), and paraphrases without
   trigger words are not flagged. It errs toward flagging ("ignore the build instructions for Windows"
   is flagged), which only routes the PR to a human.
 - The forge and dashboard have no authentication; both bind to 127.0.0.1 only.
