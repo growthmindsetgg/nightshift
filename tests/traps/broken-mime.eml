@@ -1,0 +1,13 @@
+From: a@example.com
+Subject: =?utf-8?B?!!!notbase64?=
+Content-Type: multipart/mixed; boundary="XX"
+Content-Transfer-Encoding: base64
+
+--XX
+Content-Type: text/plain; charset=klingon-9
+Content-Transfer-Encoding: quoted-printable
+
+Hello =ZZ=
+=E2=80
+--YY
+never closed
