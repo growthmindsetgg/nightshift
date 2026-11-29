@@ -18,7 +18,7 @@ formatted into it. Data reaches the page only as JSON and is rendered with
 `textContent`. The two state-changing endpoints require a custom header, which
 a cross-site form post cannot send, and the server binds to loopback.
 
-Run it:  py -m nightshift.dashboard --traces traces --state .nightshift
+Run it:  python3 -m nightshift.dashboard --traces traces --state .nightshift   (Windows: py)
 """
 from __future__ import annotations
 
